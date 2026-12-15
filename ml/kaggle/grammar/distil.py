@@ -5,6 +5,8 @@ runtime's "grammar: " prefix and length cap, followed by service.explain.grammar
 word swap from a closed set. Student: google/electra-small-discriminator token classifier over the same
 closed set of edits. Inputs: synthetic spoken teacher sentences (Qwen2.5-7B), each also shown with one
 injected error, so the student sees the teacher's behaviour on clean and faulty speech.
+Input sentences: premises from MNLI's "telephone" genre (transcribed conversation) and "fiction" genre
+(nyu-mll/multi_nli train), deduplicated, 4-45 words; split 85/15 by a hash of the sentence.
 Split by concept: 85% train, 15% validation. Outputs in /kaggle/working/grammar/.
 """
 
@@ -75,13 +77,27 @@ def corrupt(text):
     return text[: m.start()] + new + text[m.end():]
 
 
-SENTENCES = json.loads(r"""__INLINE:data/sentences.json__""")
-concepts = sorted({s["concept"] for s in SENTENCES})
-random.shuffle(concepts)
-held = set(concepts[: len(concepts) * 15 // 100])
+import hashlib  # noqa: E402
+import io  # noqa: E402
+
+import pandas as pd  # noqa: E402
+import requests  # noqa: E402
+
+DEV = "cuda" if torch.cuda.is_available() else "cpu"
+torch.set_num_threads(os.cpu_count() or 4)
+mnli = pd.read_parquet(io.BytesIO(requests.get(
+    "https://huggingface.co/datasets/nyu-mll/multi_nli/resolve/main/data/train-00000-of-00001.parquet",
+    timeout=300).content))
+pool = []
+for genre, n in (("telephone", 9000), ("fiction", 4000)):
+    texts = mnli[mnli.genre == genre].premise.drop_duplicates()
+    texts = [t.strip() for t in texts if 4 <= len(t.split()) <= 45]
+    random.shuffle(texts)
+    pool += texts[:n]
 rows = []
-for s in SENTENCES:
-    split = "valid" if s["concept"] in held else "train"
+for text in pool:
+    split = "valid" if int(hashlib.sha1(text.encode()).hexdigest(), 16) % 100 < 15 else "train"
+    s = {"text": text}
     rows.append({"text": s["text"], "split": split, "kind": "natural"})
     bad = corrupt(s["text"])
     if bad:
@@ -90,10 +106,15 @@ print("rows", len(rows), flush=True)
 
 t0 = time.time()
 ttok = AutoTokenizer.from_pretrained("vennify/t5-base-grammar-correction")
-teacher = AutoModelForSeq2SeqLM.from_pretrained("vennify/t5-base-grammar-correction").to("cuda").eval().half()
-for i in range(0, len(rows), 96):
-    group = rows[i : i + 96]
-    enc = ttok(["grammar: " + r["text"] for r in group], return_tensors="pt", padding=True).to("cuda")
+teacher = AutoModelForSeq2SeqLM.from_pretrained("vennify/t5-base-grammar-correction").to(DEV).eval()
+if DEV == "cuda":
+    teacher = teacher.half()
+order = sorted(rows, key=lambda r: len(r["text"]))
+for i in range(0, len(order), 64):
+    group = order[i : i + 64]
+    if i % 1280 == 0:
+        print("teacher", i, len(order), round(time.time() - t0), flush=True)
+    enc = ttok(["grammar: " + r["text"] for r in group], return_tensors="pt", padding=True).to(DEV)
     with torch.no_grad():
         out = teacher.generate(**enc, max_new_tokens=int(enc.input_ids.shape[1]) + 8, num_beams=1, do_sample=False)
     for r, o, n in zip(group, out, enc.attention_mask.sum(1).tolist()):
@@ -108,7 +129,7 @@ def word_labels(r):
     words = [m.group().lower() for m in WORD.finditer(r["text"])]
     labels = ["KEEP"] * len(words)
     r["teacher_edit"] = None
-    if r["too_long"] or not 3 <= len(words) <= 55:
+    if r["too_long"] or not 3 <= len(words) <= 55 or re.search(r"[={}<>]|https?://", r["text"]):
         return labels
     if grammar_edit(r["text"], r["proposed"]) is None:
         return labels
@@ -152,9 +173,9 @@ def encode(r):
 data = {s: [encode(r) for r in rows if r["split"] == s] for s in ("train", "valid")}
 model = AutoModelForTokenClassification.from_pretrained(
     NAME, num_labels=len(LABELS), id2label=dict(enumerate(LABELS)), label2id=L2I
-).to("cuda")
+).to(DEV)
 opt = torch.optim.AdamW(model.parameters(), lr=1e-4, weight_decay=0.01)
-EPOCHS, BATCH = 4, 64
+EPOCHS, BATCH = (4, 64) if DEV == "cuda" else (3, 32)
 steps = EPOCHS * (len(data["train"]) // BATCH + 1)
 sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=1e-4, total_steps=steps, pct_start=0.1)
 
@@ -163,7 +184,7 @@ def collate(batch):
     n = max(len(x) for x, _ in batch)
     ids = torch.tensor([x + [tok.pad_token_id] * (n - len(x)) for x, _ in batch])
     y = torch.tensor([v + [-100] * (n - len(v)) for _, v in batch])
-    return ids.cuda(), (ids != tok.pad_token_id).long().cuda(), y.cuda()
+    return ids.to(DEV), (ids != tok.pad_token_id).long().to(DEV), y.to(DEV)
 
 
 for epoch in range(EPOCHS):
