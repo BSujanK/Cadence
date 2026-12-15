@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -276,12 +277,15 @@ def reconcile(rows, alternate, hints):
 def transcribe(samples, length, progress, hints=""):
     from faster_whisper import WhisperModel
 
+    # Keep two cores for the studio; past 8 threads ml/asr_bench.py measured no further gain worth it.
+    threads = min(8, max(2, os.cpu_count() - 2)) if os.cpu_count() else 4
+
     def load(name):
         return WhisperModel(
             str(ROOT / "weights" / name),
             device="cpu",
             compute_type="int8",
-            cpu_threads=4,
+            cpu_threads=threads,
             local_files_only=True,
         )
 

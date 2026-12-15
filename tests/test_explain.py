@@ -307,3 +307,18 @@ def test_transcribe_reports_other_languages(
     _, stats = signals.transcribe(np.zeros(16000 * 40, np.float32), 40, lambda *a: None)
     assert stats.get("language") == expected
     assert stub.heard == {"samples": 16000 * 30, "language": "en"}
+
+
+@pytest.mark.parametrize("cores,threads", [(12, 8), (16, 8), (6, 4), (2, 2), (None, 4)])
+def test_transcribe_uses_up_to_eight_threads(monkeypatch, cores, threads):
+    # ml/asr_bench.py: 8 threads matched 4-thread word error rate at two thirds of the time.
+    used = []
+
+    def make(*a, **k):
+        used.append(k["cpu_threads"])
+        return StubWhisper("en", 0.99)
+
+    monkeypatch.setattr(faster_whisper, "WhisperModel", make)
+    monkeypatch.setattr(signals.os, "cpu_count", lambda: cores)
+    signals.transcribe(np.zeros(16000 * 5, np.float32), 5, lambda *a: None)
+    assert used == [threads]
