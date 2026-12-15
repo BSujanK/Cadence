@@ -28,6 +28,7 @@ TTL = 1800
 LIMIT = 500
 PER_IP = 10
 HEAD_TIMEOUT = 10
+MAX_LIFETIME = 30
 CONNECTIONS_PER_IP = 8
 PUBLIC = ROOT / "ui/dist"
 NETWORKS = [
@@ -287,11 +288,10 @@ def save(room, reply, ip):
 
 
 class StudentProtocol(H11Protocol):
-    head_timer = None
-
     def connection_made(self, transport):
         super().connection_made(transport)
         self.head_timer = self.loop.call_later(HEAD_TIMEOUT, self.head_overdue)
+        self.life_timer = self.loop.call_later(MAX_LIFETIME, transport.close)
         ip = self.client[0]
         if sum(c.client[0] == ip for c in self.connections) > CONNECTIONS_PER_IP:
             transport.close()
@@ -302,6 +302,7 @@ class StudentProtocol(H11Protocol):
 
     def connection_lost(self, exc):
         self.head_timer.cancel()
+        self.life_timer.cancel()
         super().connection_lost(exc)
 
 

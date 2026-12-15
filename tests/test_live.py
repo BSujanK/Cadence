@@ -152,6 +152,24 @@ def test_idle_and_partial_connections_are_closed(client, room, monkeypatch):
     assert phone.get("/question").status_code == 200
 
 
+def test_connection_lifetime_is_bounded_after_a_completed_request(
+    client, room, monkeypatch
+):
+    _, phone = room
+    monkeypatch.setattr(live, "MAX_LIFETIME", 0.5)
+    host = phone.base_url.netloc.decode()
+    with student_socket(phone) as s:
+        s.sendall(
+            f"GET /question HTTP/1.1\r\nHost: {host}\r\nX-Room: {phone.headers['X-Room']}\r\n\r\n".encode()
+        )
+        got = b""
+        while not got.endswith(b"}"):
+            got += s.recv(65536)
+        assert got.startswith(b"HTTP/1.1 200")
+        s.sendall(f"GET /question HTTP/1.1\r\nHost: {host}\r\nX-A: b".encode())
+        assert s.recv(1) == b""
+
+
 def test_connections_per_ip_are_capped(client, room):
     _, phone = room
     held = [student_socket(phone) for _ in range(live.CONNECTIONS_PER_IP)]
