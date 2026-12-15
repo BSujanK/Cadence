@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
@@ -392,3 +393,67 @@ def test_card_ids_are_unique():
     replies = [{"term": "", "phrase": "", "answer": "B", "clarity": 5}]
     ids = [c["id"] for c in cards(d, replies)]
     assert len(ids) == len(set(ids)) and len(ids) > 1
+
+
+def busy_db(monkeypatch, writes=True):
+    real = data.db
+
+    @contextmanager
+    def busy(write=False):
+        if write and writes:
+            raise sqlite3.OperationalError("database is locked")
+        with real(write) as c:
+            yield c
+
+    monkeypatch.setattr(data, "db", busy)
+
+
+def test_busy_database_during_a_sweep_does_not_fail_the_running_job(home, monkeypatch):
+    running = lesson("running")
+    lesson("deleting")
+    stub_child(monkeypatch)
+    monkeypatch.setattr(data, "SWEEP", 0.1)
+    calls = []
+
+    def locked(uid):
+        calls.append(uid)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(data, "cleanup", locked)
+    stop = threading.Event()
+    worker = threading.Thread(target=data.process, args=(row(running), stop))
+    worker.start()
+    try:
+        for _ in range(50):
+            if len(calls) >= 2:
+                break
+            time.sleep(0.1)
+        assert len(calls) >= 2 and worker.is_alive()
+        assert row(running)["state"] == "running"
+    finally:
+        stop.set()
+        worker.join(10)
+
+
+def test_busy_database_at_shutdown_leaves_the_job_unfailed_and_kills_the_child(
+    home, monkeypatch
+):
+    uid = lesson("running")
+    child = stub_child(monkeypatch)
+    sleeps = []
+    monkeypatch.setattr(data.time, "sleep", sleeps.append)
+    busy_db(monkeypatch)
+    stop = threading.Event()
+    stop.set()
+    data.process(row(uid), stop)
+    assert row(uid)["state"] == "running"
+    assert child.killed and not sleeps
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows process trees")
+def test_terminate_calls_taskkill_by_full_path(monkeypatch):
+    calls = []
+    monkeypatch.setattr(data.subprocess, "run", lambda argv, **k: calls.append(argv))
+    data.terminate(Child())
+    exe = calls[0][0]
+    assert Path(exe).is_absolute() and exe.lower().endswith("system32\\taskkill.exe")

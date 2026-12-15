@@ -2,6 +2,7 @@ import json
 import secrets
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -287,6 +288,16 @@ def test_login_throttle_counts_only_failures_per_name(client):
     assert signin(client, "alice", "alice" * 6) == 200
 
 
+def test_parallel_wrong_logins_cannot_exceed_the_name_limit(client):
+    assert signin(client, "erin", "erin" * 6, True) == 200
+    with ThreadPoolExecutor(20) as pool:
+        codes = list(
+            pool.map(lambda _: signin(client, "erin", "wrong password"), range(20))
+        )
+    assert codes.count(401) == main.FAILS_PER_NAME
+    assert codes.count(429) == 20 - main.FAILS_PER_NAME
+
+
 def test_login_throttle_caps_failures_across_names(client, monkeypatch):
     monkeypatch.setattr(main, "FAILS_TOTAL", 4)
     for i in range(4):
@@ -399,6 +410,23 @@ def test_upload_space_is_checked_before_the_body_is_spooled(client, monkeypatch)
     assert upload(client, b"not a media file", "space-low-home").status_code == 507
     monkeypatch.setattr(main, "free_bytes", lambda p: 10**15)
     assert upload(client, b"not a media file", "space-plenty").status_code == 415
+
+
+def test_upload_space_endpoint_applies_the_same_rule(client, monkeypatch):
+    assert client.get("/api/upload/space?size=10").status_code == 401
+    register(client)
+    need = 2 * 1000 + 4 * 1024**3
+    monkeypatch.setattr(main, "free_bytes", lambda p: need)
+    assert client.get("/api/upload/space?size=1000").json() == {
+        "ok": True,
+        "detail": None,
+    }
+    monkeypatch.setattr(main, "free_bytes", lambda p: need - 1)
+    assert client.get("/api/upload/space?size=1000").json() == {
+        "ok": False,
+        "detail": main.NO_SPACE,
+    }
+    assert client.get("/api/upload/space?size=-1").status_code == 422
 
 
 def test_import_rejects_a_term_outside_the_lesson(client):
