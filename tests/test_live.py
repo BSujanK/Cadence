@@ -1,12 +1,17 @@
+import asyncio
 import socket
+import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 import httpx
 import pytest
+import uvicorn
+from uvicorn.server import ServerState
 
-from service import live, main
+from service import data, live, main
 from tests.test_studio import client as client  # noqa: PLC0414 - expose the shared pytest fixture
 from tests.test_studio import insert, register
 
@@ -213,6 +218,25 @@ def test_import_while_open_counts_toward_the_room_cap(client, room, monkeypatch)
     assert phone.post("/submit", json=reply(5)).status_code == 409
 
 
+def test_import_that_fails_to_commit_does_not_count_toward_the_room(
+    client, room, monkeypatch
+):
+    uid, _ = room
+
+    @contextmanager
+    def commit_fails(write=False):
+        with data.db(write) as c:
+            yield c
+        if write:
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(main, "db", commit_fails)
+    url = "/api/lesson/" + uid + "/responses"
+    with pytest.raises(sqlite3.OperationalError):
+        client.post(url, json={"rev": 1, "items": [dict(reply(0), id="import-0")]})
+    assert live.current.sent == 0
+
+
 def test_reopened_room_counts_existing_replies(client, monkeypatch):
     monkeypatch.setattr(live, "interfaces", lambda: {"127.0.0.1": "Test"})
     monkeypatch.setattr(live, "LIMIT", 2)
@@ -236,3 +260,37 @@ def test_reopened_room_counts_existing_replies(client, monkeypatch):
             assert phone.post("/submit", json=reply(5)).status_code == 409
     finally:
         live.close()
+
+
+class FakeTransport:
+    closed = False
+
+    def __init__(self, peername):
+        self.peername = peername
+
+    def get_extra_info(self, name, default=None):
+        return self.peername if name == "peername" else default
+
+    def close(self):
+        self.closed = True
+
+
+def test_connection_without_a_peer_address_is_closed_and_not_counted():
+    async def app(scope, receive, send):
+        pass
+
+    loop = asyncio.new_event_loop()
+    config = uvicorn.Config(app, log_config=None, lifespan="off")
+    state = ServerState()
+    made = []
+    try:
+        for peername in (None, ("10.0.0.5", 4000)):
+            protocol = live.StudentProtocol(config, state, {}, loop)
+            transport = FakeTransport(peername)
+            protocol.connection_made(transport)
+            made.append((protocol, transport))
+        assert [t.closed for _, t in made] == [True, False]
+        for protocol, _ in made:
+            protocol.connection_lost(None)
+    finally:
+        loop.close()
