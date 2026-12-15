@@ -18,6 +18,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from .data import db, now
 from .text import ROOT, sentiment
@@ -25,6 +26,10 @@ from .text import ROOT, sentiment
 lock = threading.RLock()
 TTL = 1800
 LIMIT = 500
+PER_IP = 10
+HEAD_TIMEOUT = 10
+MAX_LIFETIME = 30
+CONNECTIONS_PER_IP = 8
 PUBLIC = ROOT / "ui/dist"
 NETWORKS = [
     ipaddress.IPv4Network(s) for s in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
@@ -101,6 +106,7 @@ class Room:
     key: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     sent: int = 0
     attempts: deque = field(default_factory=deque)
+    by_ip: dict = field(default_factory=dict)
 
 
 current: Room | None = None
@@ -221,7 +227,7 @@ def student_app(room, schema):
             or (reply.answer is not None and not room.info["question"])
         ):
             raise HTTPException(422, "Check your answers.")
-        return await asyncio.to_thread(save, room, reply)
+        return await asyncio.to_thread(save, room, reply, req.client.host)
 
     @app.get("/{asset}")
     def files(asset: str):
@@ -241,7 +247,7 @@ def student_app(room, schema):
     return app
 
 
-def save(room, reply):
+def save(room, reply, ip):
     rid = "live-" + reply.id
     sql = "select 1 from replies where lesson=? and id=?"
     with lock, db() as c:
@@ -250,11 +256,15 @@ def save(room, reply):
             return {"ok": True}
         while room.attempts and room.attempts[0] < now() - 60:
             room.attempts.popleft()
-        if len(room.attempts) >= 150:
+        mine = room.by_ip.setdefault(ip, deque())
+        while mine and mine[0] < now() - 60:
+            mine.popleft()
+        if len(room.attempts) >= 150 or len(mine) >= PER_IP:
             raise HTTPException(429, "Try again shortly.")
         if room.sent >= LIMIT:
             raise HTTPException(409, "This check-in is full.")
         room.attempts.append(now())
+        mine.append(now())
     tone = ""
     if reply.text:
         try:
@@ -275,6 +285,25 @@ def save(room, reply):
             c.execute("update lessons set rev=rev+1 where id=?", (room.uid,))
         room.sent += 1
     return {"ok": True}
+
+
+class StudentProtocol(H11Protocol):
+    def connection_made(self, transport):
+        super().connection_made(transport)
+        self.head_timer = self.loop.call_later(HEAD_TIMEOUT, self.head_overdue)
+        self.life_timer = self.loop.call_later(MAX_LIFETIME, transport.close)
+        ip = self.client[0]
+        if sum(c.client[0] == ip for c in self.connections) > CONNECTIONS_PER_IP:
+            transport.close()
+
+    def head_overdue(self):
+        if self.cycle is None:
+            self.transport.close()
+
+    def connection_lost(self, exc):
+        self.head_timer.cancel()
+        self.life_timer.cancel()
+        super().connection_lost(exc)
 
 
 class StudentServer(uvicorn.Server):
@@ -318,6 +347,9 @@ def start(owner, login, uid, ip, rev, schema):
             p = json.loads(row["profile"])
             info = {k: p[k] for k in ("title", "question", "choices")}
             info["terms"] = [t["term"] for t in json.loads(row["report"])["terms"]]
+            sent = c.execute(
+                "select count(*) from replies where lesson=?", (uid,)
+            ).fetchone()[0]
         sock = socket.socket()
         try:
             if sys.platform == "win32":
@@ -335,7 +367,8 @@ def start(owner, login, uid, ip, rev, schema):
             access_log=False,
             log_config=None,
             proxy_headers=False,
-            limit_concurrency=80,
+            limit_concurrency=256,
+            http=StudentProtocol,
             timeout_keep_alive=4,
             timeout_graceful_shutdown=3,
             loop="asyncio:SelectorEventLoop",
@@ -343,7 +376,14 @@ def start(owner, login, uid, ip, rev, schema):
         )
         server = StudentServer(cfg)
         room = Room(
-            uid, owner, login, host, info, min(now() + TTL, row["expires"]), server
+            uid,
+            owner,
+            login,
+            host,
+            info,
+            min(now() + TTL, row["expires"]),
+            server,
+            sent=sent,
         )
         server.room = room
         cfg.app = student_app(room, schema)

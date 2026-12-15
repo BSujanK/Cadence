@@ -32,10 +32,8 @@ PLAIN = {
     "prior to": "before",
     "subsequent to": "after",
     "at this point in time": "now",
-    "with respect to": "about",
     "as a consequence of": "because of",
     "in other words, in other words": "in other words",
-    "utilization": "use",
     "utilize": "use",
     "utilizes": "uses",
     "utilizing": "using",
@@ -52,20 +50,44 @@ PLAIN = {
     "therefore": "so",
     "nevertheless": "still",
     "comprehend": "understand",
-    "methodology": "method",
-    "sufficient": "enough",
     "numerous": "many",
     "predominantly": "mostly",
     "exhibits": "shows",
     "constitutes": "forms",
-    "terminate": "end",
-    "terminates": "ends",
 }
 SWAP = re.compile(
-    r"\b(?:"
+    r"(?:\b(?P<art>an?)(?P<gap>\s+))?\b(?P<phrase>"
     + "|".join(re.escape(p) for p in sorted(PLAIN, key=len, reverse=True))
     + r")\b",
     re.IGNORECASE,
+)
+ABILITY = {"has the ability to", "have the ability to"}
+AFTER_VERB = re.compile(
+    r"\b(?:to|will|would|can|could|may|might|must|shall|should)\s+$", re.IGNORECASE
+)
+VERB = re.compile(
+    r"\b(?:is|are|was|were|be|been|has|have|had|do|does|did|can|could|will|would|shall|should|may|might|must)\b"
+    r"|\w{3,}ed\b|\b(?:we|you|they|it|he|she|i)\s+\w+",
+    re.IGNORECASE,
+)
+STOP = {
+    "which",
+    "there",
+    "their",
+    "would",
+    "means",
+    "these",
+    "about",
+    "could",
+    "because",
+    "every",
+    "where",
+    "those",
+    "using",
+}
+SENTENCE = re.compile(r"(?<=[.!?;])\s+")
+CLAUSE = re.compile(
+    r"[.!?;]+(?:\s+|$)|,\s+but\s+|,?\s+(?:while|whereas|although)\s+", re.IGNORECASE
 )
 EXAMPLES = {
     "recursion": "Think of a folder that contains more folders. To count the files, count the files in each smaller folder the same way. Stop when there are no more folders inside.",
@@ -156,7 +178,9 @@ def grammar_edit(original, proposed):
     else:
         return None
     token = a[i].group()
-    replacement = after.capitalize() if token[0].isupper() else after
+    replacement = b[k].group()
+    if token[0].isupper():
+        replacement = replacement[:1].upper() + replacement[1:]
     return original[: a[i].start()] + replacement + original[
         a[i].end() :
     ], f"Try “{replacement}” instead of “{token}”. {reason}"
@@ -170,30 +194,27 @@ def statement(text):
     )
 
 
+def content(text):
+    return set(re.findall(r"[a-z]{5,}", text.lower())) - STOP
+
+
+def clauses(text):
+    return [c.strip() for c in CLAUSE.split(text) if len(c.split()) >= 4]
+
+
 def references(text, terms, notes):
-    # Only use a note with a shared teaching term or two content words.
-    words = set(re.findall(r"[a-z]{5,}", text.lower())) - {
-        "which",
-        "there",
-        "their",
-        "would",
-        "means",
-        "these",
-        "about",
-        "could",
-        "because",
-        "every",
-        "where",
-        "those",
-        "using",
-    }
+    # Only use a note with a shared teaching term or two content words. Each reference comes
+    # with the subjects a clause must mention before it is compared with it.
+    words = content(text)
     candidates = []
     for note in notes:
         overlap = len(words.intersection(re.findall("[a-z]{5,}", note.lower())))
-        if overlap >= 2 or any(pattern(t["term"]).search(note) for t in terms):
-            candidates.append((overlap, note))
+        shared = [pattern(t["term"]) for t in terms if pattern(t["term"]).search(note)]
+        if overlap >= 2 or shared:
+            candidates.append((overlap, note, shared))
     if candidates:
-        yield "Your course notes", max(candidates)[1]
+        _, note, shared = max(candidates, key=lambda c: c[:2])
+        yield "Your course notes", note, shared
     for term in terms:
         if term["hint"] and re.search(
             pattern(term["term"]).pattern
@@ -204,6 +225,7 @@ def references(text, terms, notes):
             yield (
                 ("Your glossary" if term["source"] == "Course" else "Subject glossary"),
                 term["term"].capitalize() + " means " + term["hint"].rstrip(".") + ".",
+                [pattern(term["term"])],
             )
 
 
@@ -241,12 +263,22 @@ def simpler(text, protected):
     changes = []
 
     def replace(m):
-        key = m.group().lower()
-        if any(m.start() < end and m.end() > start for start, end in protected):
+        phrase = m.group("phrase")
+        key = phrase.lower()
+        if any(
+            m.start("phrase") < end and m.end() > start for start, end in protected
+        ) or (key in ABILITY and AFTER_VERB.search(m.string[: m.start("phrase")])):
             return m.group()
         word = PLAIN[key]
-        changes.append("“" + m.group() + "” → “" + word + "”")
-        return word.capitalize() if m.group()[0].isupper() else word
+        changes.append("“" + phrase + "” → “" + word + "”")
+        word = word.capitalize() if phrase[0].isupper() else word
+        art = m.group("art")
+        if not art:
+            return word
+        fixed = "an" if word[0].lower() in "aeiou" else "a"
+        return (
+            (fixed.capitalize() if art[0].isupper() else fixed) + m.group("gap") + word
+        )
 
     return SWAP.sub(replace, text), list(dict.fromkeys(changes))
 
@@ -259,8 +291,12 @@ def break_up(text):
         re.IGNORECASE,
     ):
         a, b = text[: match.start()], text[match.end() :]
-        if min(len(a.split()), len(b.split())) < 4 or re.search(
-            r"^(if|unless|although|when|while)\b", a, re.IGNORECASE
+        if (
+            min(len(a.split()), len(b.split())) < 4
+            or re.search(r"^(if|unless|although|when|while)\b", a, re.IGNORECASE)
+            or (match.group().startswith(",") and "," in a)
+            or re.search(r"\bnot only\b", a, re.IGNORECASE)
+            or not VERB.search(b)
         ):
             continue
         b = re.sub("^which means ", "that means ", b, flags=re.IGNORECASE)
@@ -281,7 +317,6 @@ def analyze(row, report, profile):
     reasons = {}
     reference = None
     source = None
-    conflict = False
     checked = False
     corrected = text
     if (
@@ -296,14 +331,30 @@ def analyze(row, report, profile):
     if not row["uncertain"] and statement(text):
         notes = [
             n.strip()
-            for n in profile["notes"].splitlines()
+            for line in profile["notes"].splitlines()
+            for n in SENTENCE.split(line)
             if 8 <= len(n.strip()) <= 600
         ][:64]
-        for src, ref in list(references(text, matched, notes))[:3]:
-            with language.inference:
-                label, score = language.compare(ref, corrected)
-            checked = True
-            if label == "contradiction" and score >= 0.92:
+        for src, ref, subjects in list(references(text, matched, notes))[:3]:
+            contradiction = entailment = 0.0
+            for clause in clauses(corrected):
+                if not (
+                    any(p.search(clause) for p in subjects)
+                    if subjects
+                    else len(content(clause) & content(ref)) >= 2
+                ):
+                    continue
+                with language.inference:
+                    scored = language.compare(ref, clause)
+                if scored is None:
+                    continue
+                checked = True
+                label, score = scored
+                if label == "contradiction":
+                    contradiction = max(contradiction, score)
+                elif label == "entailment":
+                    entailment = max(entailment, score)
+            if contradiction >= 0.92:
                 reasons["Accuracy"] = (
                     "This may disagree with "
                     + (
@@ -313,10 +364,9 @@ def analyze(row, report, profile):
                     )
                     + ". Compare the two statements in context."
                 )
-                conflict = True
                 reference, source = ref, src
                 break
-            if label == "entailment" and score >= 0.9:
+            if entailment >= 0.9:
                 reference, source = ref, src
                 break
     protected = [
@@ -354,9 +404,7 @@ def analyze(row, report, profile):
     if not reasons:
         return None
     draft = corrected
-    if conflict:
-        draft = reference
-    elif targets and not changes and not reasons.get("Grammar"):
+    if targets and not changes and not reasons.get("Grammar"):
         draft = introduce(targets[0], matched, profile)
         if row["uncertain"]:
             draft += " Can you show me an example?"

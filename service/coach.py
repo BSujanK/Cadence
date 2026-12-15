@@ -7,6 +7,7 @@ from collections import Counter
 
 from .text import embed
 
+MOTION = 0.38
 LEXICON = {
     "Physics": {
         "surface tension": "the tendency of a liquid surface to shrink, like a stretched film",
@@ -129,6 +130,7 @@ def enrich(d, profile):
             vocab[w] = ""
     known = {s.strip().lower() for s in re.split("[,\n]", profile["familiar"])}
     track = d["voice"]["track"]
+    own = d["voice"].get("median")
     vis = d["gestures"]["visible"]
     motion = d["gestures"]["motion"]
     start = [s["t"] for s in lines]
@@ -159,11 +161,17 @@ def enrich(d, profile):
         b = int((t + 3) * 5)
         around = nonzero(track[max(0, a - 2) : a + 5])
         before = nonzero(track[max(0, a - 15) : max(0, a - 2)])
+        solid = len(around) >= 5 and len(before) >= 8
         delta = (
             round(
                 12 * math.log2(statistics.median(around) / statistics.median(before)), 1
             )
-            if len(around) >= 2 and len(before) >= 4
+            if solid
+            else None
+        )
+        shift = (
+            round(12 * math.log2(statistics.median(around) / own), 1)
+            if solid and own
             else None
         )
         frame = vis[a:b]
@@ -192,9 +200,10 @@ def enrich(d, profile):
                 "exposure": len(rx.findall(profile["samples"])),
                 "cue": scaffold,
                 "delta": delta,
+                "shift": shift,
                 "visible": exhibit,
                 "samples": len(frame),
-                "motion": sum(v > 0.38 for v in motion[a:b]),
+                "motion": sum(v > MOTION for v in motion[a:b]),
                 "gap": s["gap"],
                 "rate": s["rate"],
             }
@@ -220,8 +229,8 @@ def enrich(d, profile):
     total = sum(len(s["text"].split()) for s in lines)
     d.update(
         terms=terms,
-        rate=round(total * 60 / d["duration"]),
-        wordCount=total,
+        rate=round(total * 60 / d["duration"]) if total else None,
+        wordCount=total or None,
         questions=sum(s["question"] for s in lines),
         visibility=round(100 * sum(bool(x) for x in vis) / len(vis)) if vis else None,
     )
@@ -232,10 +241,10 @@ def plan(d, profile, replies, prefs):
     """Empirical Bayes preference adjustment bounded by +/- 0.5 for each action type."""
     cards = []
 
-    def add(kind, t, title, why, action, priority, term=""):
+    def add(kind, t, title, why, action, priority, term="", tag=""):
         up, down = prefs.get(kind, (0, 0))
         pref = (up - down) / (up + down + 6) * 0.5
-        key = f"{kind}-{t:.2f}-{term}"
+        key = f"{kind}-{t:.2f}-{term}{tag}"
         cards.append(
             {
                 "id": key,
@@ -302,7 +311,14 @@ def plan(d, profile, replies, prefs):
                 - min(0.3, item["exposure"] * 0.1),
                 name,
             )
-        if item["delta"] is not None and abs(item["delta"]) >= 7:
+        shift = item.get("shift")
+        if (
+            item["delta"] is not None
+            and shift is not None
+            and abs(item["delta"]) >= 7
+            and abs(shift) >= 7
+            and (item["delta"] > 0) == (shift > 0)
+        ):
             add(
                 "Voice",
                 t,
@@ -348,16 +364,17 @@ def plan(d, profile, replies, prefs):
     eligible = [
         s for s in lines if s["end"] - s["t"] > 2 and len(s["text"].split()) >= 6
     ]
-    if eligible:
-        fast = max(eligible, key=lambda s: s["rate"])
+    fast = max(eligible, key=lambda s: s["rate"], default=None)
+    if fast and fast["rate"] > max(165, d["rate"] * 1.15):
         add(
             "Voice",
             fast["t"],
             "Slow down at this point",
             f"This was one of the fastest parts of the lesson. You said {len(fast['text'].split())} words in about {fast['end'] - fast['t']:.1f} seconds.",
             "Say the first idea, pause for a breath, then give an example before moving on.",
-            2.4 if fast["rate"] > max(165, d["rate"] * 1.15) else 1.3,
+            2.4,
         )
+    # The last segment's gap runs to the end of the recording, not to the next speech.
     gaps = [s for s in lines[:-1] if s["question"]]
     if gaps:
         q = min(gaps, key=lambda s: s["gap"])
@@ -377,7 +394,7 @@ def plan(d, profile, replies, prefs):
             "If you want an answer, give everyone a moment to think before calling on someone.",
             2.6 if q["gap"] < 1 else 1.2,
         )
-    elif lines:
+    elif lines and not any(s["question"] for s in lines):
         add(
             "Practice",
             lines[len(lines) // 2]["t"],
@@ -399,14 +416,15 @@ def plan(d, profile, replies, prefs):
     elif d["visibility"]:
         motion = d["gestures"]["motion"]
         i = max(range(len(motion)), key=motion.__getitem__)
-        add(
-            "Gesture",
-            max(0, i / 5 - 1),
-            "Check what students can see",
-            "The biggest hand movement appears here. Check whether the camera moved too.",
-            "Point once and hold while you say the name. Make sure the object stays in view.",
-            1.8,
-        )
+        if motion[i] > MOTION:
+            add(
+                "Gesture",
+                max(0, i / 5 - 1),
+                "Check what students can see",
+                "The biggest hand movement appears here. Check whether the camera moved too.",
+                "Point once and hold while you say the name. Make sure the object stays in view.",
+                1.8,
+            )
     missed = [
         r
         for r in replies
@@ -422,6 +440,7 @@ def plan(d, profile, replies, prefs):
             + (f" Of those, {high} rated the lesson clear." if high else ""),
             "Ask what made the wrong answer seem right. Work through a new example together and try another one tomorrow.",
             4.7,
+            tag="missed",
         )
     cards.sort(key=lambda c: -c["rank"])
     return cards

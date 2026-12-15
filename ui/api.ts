@@ -66,8 +66,8 @@ export type Reply = {
 };
 export type Report = {
   duration: number;
-  wordCount: number;
-  rate: number;
+  wordCount: number | null;
+  rate: number | null;
   visibility: number | null;
   voice: {
     track: number[];
@@ -115,7 +115,7 @@ export type Entry = {
   correct: number;
   clear: number;
   visibility: number | null;
-  rate: number;
+  rate: number | null;
   span: number | null;
 };
 export type Session = { name: string | null; subjects: string[] };
@@ -138,6 +138,31 @@ export const fmt = (t: number) =>
     .join(":");
 export const pct = (n: number, total: number) =>
   total ? Math.round((100 * n) / total) + "%" : "—";
+const unreachable =
+  "Check that Cadence is running on this computer and try again.";
+export class SessionEnded extends Error {
+  constructor() {
+    super("Your session ended. Sign in again.");
+  }
+}
+export class Cancelled extends Error {}
+let expired = () => {};
+export const onExpired = (fn: () => void) => {
+  expired = fn;
+};
+function settle<T>(
+  status: number,
+  data: any,
+  route: string,
+  method: string,
+): T {
+  if (status >= 200 && status < 300) return data;
+  if (status === 401 && !(route === "session" && method === "POST")) {
+    expired();
+    throw new SessionEnded();
+  }
+  throw new Error(typeof data?.detail === "string" ? data.detail : unreachable);
+}
 export async function api<T>(
   route: string,
   method = "GET",
@@ -145,22 +170,50 @@ export async function api<T>(
   key?: string,
 ): Promise<T> {
   const files = body instanceof FormData;
-  const res = await fetch("/api/" + route, {
-    method,
-    headers: {
-      "X-Cadence": "studio",
-      ...(!files ? { "Content-Type": "application/json" } : {}),
-      ...(key ? { "Idempotency-Key": key } : {}),
-    },
-    body: files ? body : JSON.stringify(body),
+  let res: Response;
+  try {
+    res = await fetch("/api/" + route, {
+      method,
+      headers: {
+        "X-Cadence": "studio",
+        ...(!files ? { "Content-Type": "application/json" } : {}),
+        ...(key ? { "Idempotency-Key": key } : {}),
+      },
+      body: files ? body : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(unreachable);
+  }
+  return settle(res.status, await res.json().catch(() => ({})), route, method);
+}
+export function upload<T>(
+  route: string,
+  body: FormData,
+  key: string,
+  progress: (percent: number) => void,
+  signal: AbortSignal,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/" + route);
+    xhr.setRequestHeader("X-Cadence", "studio");
+    xhr.setRequestHeader("Idempotency-Key", key);
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) progress(Math.floor((100 * e.loaded) / e.total));
+    };
+    xhr.onload = () => {
+      try {
+        resolve(settle(xhr.status, xhr.response ?? {}, route, "POST"));
+      } catch (e) {
+        reject(e);
+      }
+    };
+    xhr.onerror = () => reject(new Error(unreachable));
+    xhr.onabort = () => reject(new Cancelled());
+    signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.send(body);
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok)
-    throw new Error(
-      data.detail ||
-        "Check that Cadence is running on this computer and try again.",
-    );
-  return data;
 }
 export function save(name: string, content: string, type = "text/plain") {
   const el = document.createElement("a");
@@ -211,6 +264,8 @@ export function ticket(d: Lesson) {
     "text/html",
   );
 }
+export const wording = (phrase: string) =>
+  "Student wording (unfiltered): “" + phrase + "”";
 export function rehearsal(d: Lesson) {
   const picks = d.cards.filter((c) => c.kind === "Language").slice(0, 5);
   return d.report.segments
@@ -219,6 +274,7 @@ export function rehearsal(d: Lesson) {
         .filter((t) => t.index === i && picks.some((c) => c.term === t.term))
         .map(
           (t) =>
+            (t.phrase ? "[" + wording(t.phrase) + "]\n" : "") +
             "[Pause · show one example] " +
             t.script +
             " Where else could you use this idea?",
@@ -241,9 +297,8 @@ export function summary(d: Lesson) {
       (r.voice.median ? r.voice.median + " Hz" : "unavailable") +
       " · Hands visible for " +
       (r.visibility === null ? "unavailable" : r.visibility + "%") +
-      " · " +
-      r.rate +
-      " words a minute",
+      " · Speaking pace " +
+      (r.rate === null ? "unavailable" : r.rate + " words a minute"),
     "Rated the lesson clear (4 or 5 out of 5) · " +
       replies.filter((a) => a.clarity >= 4).length +
       "/" +
@@ -281,6 +336,7 @@ export function summary(d: Lesson) {
         (t.requests === 1
           ? " request to explain it again\n"
           : " requests to explain it again\n") +
+        (t.phrase ? wording(t.phrase) + "\n" : "") +
         t.script,
     ),
     "TRANSCRIPT",

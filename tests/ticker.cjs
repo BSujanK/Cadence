@@ -25,6 +25,9 @@ const base = "http://127.0.0.1:8937";
       await page.route("**/api/lessons?*", (route) =>
         route.fulfill({ json: { items: [], more: false } }),
       );
+      await page.route("**/api/live", (route) =>
+        route.fulfill({ json: { active: false } }),
+      );
       await page.goto(base);
       const tape = page.locator(".tape");
       await tape.waitFor();

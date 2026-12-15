@@ -35,17 +35,26 @@ def probe(src):
     with av.open(
         str(src), format=fmt, options={"protocol_whitelist": "file"}
     ) as stream:
-        if not stream.streams.video or not stream.duration:
+        if not stream.streams.video:
             raise ValueError("Missing video or duration")
-        d = stream.duration / av.time_base
         v = stream.streams.video[0]
+        d = stream.duration / av.time_base if stream.duration else 0
+        video = float(v.duration * v.time_base) if v.duration else d
+        d = d or video
+        if not d:
+            # Browser-recorded WebM often has no duration anywhere in its headers.
+            end = 0
+            for packet in stream.demux(v):
+                if packet.pts is not None:
+                    end = max(end, packet.pts + (packet.duration or 0))
+            d = video = float(end * v.time_base)
         if not 1 <= d <= MAX or not 0 < v.width * v.height <= 9000000:
             raise ValueError("Outside size limits")
-        return fmt, float(d), bool(stream.streams.audio)
+        return fmt, float(d), bool(stream.streams.audio), float(video)
 
 
 def convert(src, dest):
-    fmt, length, _ = probe(src)
+    fmt, length, *_ = probe(src)
     tmp = dest.with_suffix(".tmp.mp4")
     subprocess.run(
         [
@@ -103,13 +112,15 @@ def convert(src, dest):
 
 
 def audio(path):
-    return np.frombuffer(
-        subprocess.check_output(
+    raw = Path(path).with_name("audio.f32")
+    try:
+        subprocess.run(
             [
                 FF,
                 "-nostdin",
                 "-loglevel",
                 "error",
+                "-y",
                 "-i",
                 str(path),
                 "-vn",
@@ -121,12 +132,14 @@ def audio(path):
                 "1",
                 "-ar",
                 "16000",
-                "-",
+                str(raw),
             ],
+            check=True,
             timeout=600,
-        ),
-        np.float32,
-    )
+        )
+        return np.fromfile(raw, np.float32)
+    finally:
+        raw.unlink(missing_ok=True)
 
 
 def pitch(samples):
@@ -184,6 +197,7 @@ def reconcile(rows, alternate, hints):
         ]
         a, b = ([token(w[2]) for w in src] for src in (words, others))
         confirmed = set()
+        disputed = set()
         for op, i, j, k, l in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
             if op == "equal":
                 for ix in range(i, j):
@@ -191,6 +205,7 @@ def reconcile(rows, alternate, hints):
                     if abs(other[0] - words[ix][0]) < 0.6 and other[3] >= 0.65:
                         confirmed.add(ix)
                 continue
+            disputed.update(range(i, j))
             if (
                 op != "replace"
                 or j - i != 1
@@ -228,7 +243,15 @@ def reconcile(rows, alternate, hints):
                 r"[A-Za-z]+[.,?!]?", old
             ):
                 continue
-            new = re.sub(r"[a-zA-Z]+", candidate[2].strip(".,?!"), old)
+            letters = "".join(c for c in candidate[2] if c.isalpha())
+            base = re.match(r"[A-Za-z]+", old).group()
+            if base.isupper() and len(base) > 1:
+                letters = letters.upper()
+            elif base[0].isupper():
+                letters = letters.capitalize()
+            else:
+                letters = letters.lower()
+            new = letters + old[len(base) :]
             updated = re.sub(
                 r"(?<!\w)" + re.escape(old) + r"(?!\w)",
                 lambda m, word=new: word,
@@ -241,9 +264,11 @@ def reconcile(rows, alternate, hints):
             words[i] = (orig[0], orig[1], new, candidate[3])
             fixes += 1
             confirmed.add(i)
-        if all(w[3] >= 0.4 or ix in confirmed for ix, w in enumerate(words)) and len(
-            confirmed
-        ) >= 0.8 * len(words):
+        if (
+            all(w[3] >= 0.4 or ix in confirmed for ix, w in enumerate(words))
+            and len(confirmed) >= 0.8 * len(words)
+            and disputed <= confirmed
+        ):
             row["verify"] = False
     return fixes
 
@@ -261,6 +286,9 @@ def transcribe(samples, length, progress, hints=""):
         )
 
     model = load("turbo")
+    language, probability, _ = model.detect_language(
+        samples[: 30 * 16000], vad_filter=True
+    )
     rows = []
     parts, _ = model.transcribe(
         samples,
@@ -307,6 +335,11 @@ def transcribe(samples, length, progress, hints=""):
         "checked": sum(r["verify"] for r in rows),
         "changes": 0,
     }
+    if language != "en" or probability < 0.8:
+        stats["language"] = {
+            "code": language,
+            "probability": round(float(probability), 2),
+        }
     # Merge neighboring uncertain spans so we listen to the audio only once per window.
     windows = []
     for i, r in enumerate(rows):
@@ -427,7 +460,7 @@ def hands(path, duration, region, progress):
         finally:
             if pipe.poll() is None:
                 pipe.kill()
-    if len(frames) < duration * FPS * 0.94:
+    if len(frames) < max(1, int(duration * FPS * 0.94)):
         raise ValueError("Incomplete gesture coverage")
     events = []
     for i, (_, _, pose) in enumerate(frames):
@@ -451,7 +484,7 @@ def hands(path, duration, region, progress):
 
 def run(path, region, progress, hints=""):
     started = time.monotonic()
-    _, length, has_audio = probe(path)
+    _, length, has_audio, video = probe(path)
     result = {
         "duration": round(length, 2),
         "voice": {"track": []},
@@ -468,6 +501,11 @@ def run(path, region, progress, hints=""):
             result["alerts"].append(
                 "We couldn’t measure changes in your voice. Check whether the audio is clear."
             )
+        else:
+            if not result["voice"]["track"]:
+                result["alerts"].append(
+                    "There wasn’t enough clear speech to measure your voice, so voice suggestions are unavailable."
+                )
         try:
             result["segments"], result["speech"] = transcribe(
                 samples, length, progress, hints
@@ -475,6 +513,10 @@ def run(path, region, progress, hints=""):
             if result["speech"].get("partial"):
                 result["alerts"].append(
                     "We transcribed the lesson, but couldn’t finish the second listen."
+                )
+            if result["speech"].get("language"):
+                result["alerts"].append(
+                    "This recording may not be in English. Transcripts and suggestions assume English speech."
                 )
         except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
             result["alerts"].append(
@@ -488,18 +530,18 @@ def run(path, region, progress, hints=""):
     else:
         result["alerts"].append(
             "This video has no sound. We can only check hand movements."
+            if region != "off"
+            else "No speech was detected. This video has no sound and hand tracking is off, so there is nothing to check."
         )
     progress("Tracking hands", 55)
     if region != "off":
         try:
-            result["gestures"] = hands(path, length, region, progress)
+            result["gestures"] = hands(path, video, region, progress)
         except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
             result["alerts"].append(
                 "We couldn’t check hand movements. If this keeps happening, run Setup.cmd again."
             )
-    if not (
-        result["voice"]["track"] or result["segments"] or result["gestures"]["visible"]
-    ):
+    if not (has_audio or region == "off" or result["gestures"]["visible"]):
         raise ValueError("No usable signals")
     result["runtime"] = round(time.monotonic() - started, 1)
     return result

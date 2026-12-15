@@ -42,7 +42,7 @@ def compare(reference, statement):
     t, m, labels = entailment()
     ids = np.array([t.encode(reference, statement).ids], np.int64)
     if ids.shape[1] > 256:
-        return ("neutral", 0.0)
+        return None
     logits = m.run(None, {"input_ids": ids, "attention_mask": np.ones_like(ids)})[0][0]
     prob = np.exp(logits - logits.max())
     prob /= prob.sum()

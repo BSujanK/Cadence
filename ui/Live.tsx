@@ -62,10 +62,9 @@ export function useRoom(
             (status.active && status.uid === id && status.rev !== (rev ?? 0)))
         ) {
           const latest = await api<Lesson>("lesson/" + id);
-          if (!disposed)
-            setDoc((old) =>
-              old?.id === id && old.rev < latest.rev ? latest : old,
-            );
+          setDoc((old) =>
+            old?.id === id && old.rev < latest.rev ? latest : old,
+          );
         }
       } catch {
         if (!disposed) offline(true);

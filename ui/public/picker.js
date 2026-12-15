@@ -153,7 +153,8 @@
       e.stopPropagation();
       e.preventDefault();
       if (k === "Escape") return finish();
-      if (k === "Enter" || k === " ") return commit(active);
+      const typing = find && performance.now() - last <= 700;
+      if (k === "Enter" || (k === " " && !typing)) return commit(active);
       let direction = k === "ArrowUp" || k === "End" ? -1 : 1;
       if (["ArrowUp", "ArrowDown", "Home", "End"].includes(k)) {
         const start = k === "Home" ? -1 : k === "End" ? options.length : active;

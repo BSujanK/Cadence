@@ -65,8 +65,9 @@ def sentiment(texts):
     for text, row in zip(texts, raw):
         score = np.exp(row - row.max())
         score /= score.sum()
+        label = h["labels"][int(score.argmax())]
         allowed = score.max() >= h["threshold"] and len(clean(text).split()) >= 3
-        out.append(h["labels"][int(score.argmax())] if allowed else "Uncertain")
+        out.append(label if allowed and label not in h["hidden"] else "Uncertain")
     return out
 
 

@@ -38,6 +38,11 @@ import {
 } from "lucide-react";
 import {
   api,
+  upload,
+  onExpired,
+  SessionEnded,
+  Cancelled,
+  wording,
   fmt,
   summary,
   save,
@@ -164,7 +169,8 @@ function App() {
     [busy, setBusy] = useState(false),
     [err, error] = useState(""),
     [toast, say] = useState(""),
-    [time, tick] = useState(0);
+    [time, tick] = useState(0),
+    [sent, setSent] = useState<number | null>(null);
   const [pending, wait] = useState(""),
     [target, select] = useState(""),
     [focus, highlight] = useState(""),
@@ -174,6 +180,7 @@ function App() {
   const [openReplies, preferReplies] = useState(false);
   const player = useRef<HTMLVideoElement>(null),
     action = useRef(false),
+    sending = useRef<AbortController | null>(null),
     requestId = useRef(""),
     identity = useRef(0);
   const headerRef = useRef<HTMLElement>(null);
@@ -198,11 +205,33 @@ function App() {
       header.style.removeProperty("--nav-overlap");
     };
   }, [page]);
+  useEffect(() => {
+    tick(0);
+  }, [page, doc?.id]);
+  useEffect(() => {
+    headerRef.current!.classList.toggle("openNav", menu);
+  }, [menu]);
   const { room, setRoom, lost } = useRoom(session.name, doc, setDoc);
   const notify = (s: string) => {
     say(s);
     setTimeout(() => say((v) => (v === s ? "" : v)), 4200);
   };
+  useEffect(() => {
+    onExpired(() => {
+      identity.current++;
+      account((s) => ({ ...s, name: null }));
+      setEntries([]);
+      setMore(false);
+      wait("");
+      want(undefined);
+      setPage("Studio");
+      open("Workspace");
+      error(new SessionEnded().message);
+      api<Lesson>("lesson/example")
+        .then(setDoc)
+        .catch((e) => error(e.message));
+    });
+  }, []);
   function open(next?: Dialog) {
     error("");
     modal(next);
@@ -286,9 +315,11 @@ function App() {
     });
   }, []);
   useEffect(() => {
+    const waiting =
+      pending && entries.find((x) => x.id === pending)?.state !== "failed";
     if (
       !session.name ||
-      (!pending &&
+      (!waiting &&
         !entries.some((x) => ["queued", "running"].includes(x.state)))
     )
       return;
@@ -299,8 +330,8 @@ function App() {
         if (ignore) return;
         const row = rows?.find((x) => x.id === pending);
         if (row?.state === "ready") await view(row.id);
-      } catch {
-        if (!ignore) {
+      } catch (e) {
+        if (!ignore && !(e instanceof SessionEnded)) {
           error("Connection interrupted. Reload to resume.");
           wait("");
         }
@@ -361,12 +392,25 @@ function App() {
         f.set("profile", JSON.stringify(profile));
         f.set("recording", file);
         f.set("consent", "yes");
-        const x = await api<{ id: string }>(
-          "upload",
-          "POST",
-          f,
-          requestId.current,
-        );
+        const controller = new AbortController();
+        sending.current = controller;
+        setSent(0);
+        let x: { id: string };
+        try {
+          x = await upload<{ id: string }>(
+            "upload",
+            f,
+            requestId.current,
+            setSent,
+            controller.signal,
+          );
+        } catch (e) {
+          if (e instanceof Cancelled) return;
+          throw e;
+        } finally {
+          sending.current = null;
+          setSent(null);
+        }
         route("Studio");
         wait(x.id);
         await list();
@@ -452,6 +496,10 @@ function App() {
           {tips.map((c, i) => {
             const Icon = categories[c.kind];
             const isOpen = focus ? focus === c.id : i === 0;
+            const student =
+              c.kind === "Language"
+                ? r.terms.find((t) => t.term === c.term)?.phrase
+                : "";
             return (
               <article
                 key={c.id}
@@ -481,6 +529,7 @@ function App() {
                       transition={{ duration: 0.22 }}
                     >
                       <p>{c.why}</p>
+                      {student && <small>{wording(student)}</small>}
                       <div className="try">
                         <b>Try this</b>
                         {c.action}
@@ -555,7 +604,10 @@ function App() {
               time to take notes.
             </p>
           ) : (
-            <p>We need a transcript to estimate how quickly you spoke.</p>
+            <p>
+              Speaking pace is unavailable because no speech was found in this
+              lesson.
+            </p>
           )}
           {a.median ? (
             <>
@@ -709,6 +761,7 @@ function App() {
                 <b>Related course note</b> · {t.note}
               </p>
             )}
+            {t.phrase && <small>{wording(t.phrase)}</small>}
             <div className="try">{t.script}</div>
             <small>
               {t.delta === null
@@ -908,7 +961,7 @@ function App() {
                   Can explain in their own words · {x.understood.join(", ")}
                 </p>
               )}
-              {x.phrase && <p>“{x.phrase}”</p>}
+              {x.phrase && <p>{wording(x.phrase)}</p>}
               {x.text && (
                 <>
                   <p>{x.text}</p>
@@ -1170,10 +1223,18 @@ function App() {
   }
   useEffect(() => {
     if (!session.name || page === "Studio") return;
-    list().catch(() =>
-      error("Could not refresh the lesson list. Please try again."),
-    );
+    list().catch((e) => {
+      if (!(e instanceof SessionEnded))
+        error("Could not refresh the lesson list. Please try again.");
+    });
   }, [page, session.name, room.active ? room.sent : -1]);
+  useEffect(() => {
+    if (!query || !more || page === "Studio") return;
+    list(entries.length).catch((e) => {
+      if (!(e instanceof SessionEnded))
+        error("Could not load all lessons. Please try again.");
+    });
+  }, [query, more, entries.length]);
   function library() {
     const progress = page === "Progress";
     const rows = entries.filter(
@@ -1238,7 +1299,7 @@ function App() {
                 <div className="wrap">
                   <Meter
                     label="Pace"
-                    value={String(x.rate || "—")}
+                    value={x.rate ? String(x.rate) : "unavailable"}
                     sub="Words per min"
                   />
                   <Meter
@@ -1293,7 +1354,9 @@ function App() {
             <div className="empty">
               <h2>
                 {query
-                  ? "No matching lessons"
+                  ? more
+                    ? "Searching your lessons…"
+                    : "No matching lessons"
                   : "Your recordings will appear here"}
               </h2>
               <p>Analyze an English lesson to start comparing your teaching.</p>
@@ -1569,7 +1632,6 @@ function App() {
         onKeyDown={(e) => {
           if (e.key === "Escape") toggle(false);
         }}
-        className={menu ? "openNav" : ""}
       >
         <div className="top between">
           <button className="brand" onClick={() => route("Studio")}>
@@ -1664,9 +1726,24 @@ function App() {
         </div>
       )}
       {dialog && (
-        <Modal key={dialog} busy={busy} title={dialog} close={() => open()}>
+        <Modal
+          key={dialog}
+          busy={busy}
+          title={dialog}
+          close={() => open()}
+          cancel={
+            sent === null
+              ? undefined
+              : () => {
+                  sending.current?.abort();
+                  open();
+                }
+          }
+        >
           <fieldset disabled={busy}>{popup()}</fieldset>
-          {busy && <Pending />}
+          {busy && (
+            <Pending percent={sent} cancel={() => sending.current?.abort()} />
+          )}
           {err && (
             <p className="warning" role="alert">
               {err}

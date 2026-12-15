@@ -1,3 +1,4 @@
+import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
@@ -5,7 +6,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
-from service import live
+from service import live, main
 from tests.test_studio import client as client  # noqa: PLC0414 - expose the shared pytest fixture
 from tests.test_studio import insert, register
 
@@ -88,7 +89,8 @@ def test_visibility_and_permissions(client, room):
     assert phone.get("/question").status_code == 200
 
 
-def test_many_replies_and_duplicate_retries(client, room):
+def test_many_replies_and_duplicate_retries(client, room, monkeypatch):
+    monkeypatch.setattr(live, "PER_IP", 1000)
     uid, phone = room
     url = "/api/lesson/" + uid
     doc = client.get(url).json()
@@ -127,3 +129,110 @@ def test_room_ends(client, room, end):
     except httpx.TransportError:
         pass
     assert not live.current
+
+
+def student_socket(phone):
+    return socket.create_connection(
+        (phone.base_url.host, phone.base_url.port), timeout=3
+    )
+
+
+def test_idle_and_partial_connections_are_closed(client, room, monkeypatch):
+    _, phone = room
+    monkeypatch.setattr(live, "HEAD_TIMEOUT", 0.3)
+    socks = [student_socket(phone) for _ in range(4)]
+    socks.append(student_socket(phone))
+    socks[-1].sendall(b"GET /question HTTP/1.1\r\nHost: " + phone.base_url.netloc)
+    try:
+        for s in socks:
+            assert s.recv(1) == b""
+    finally:
+        for s in socks:
+            s.close()
+    assert phone.get("/question").status_code == 200
+
+
+def test_connection_lifetime_is_bounded_after_a_completed_request(
+    client, room, monkeypatch
+):
+    _, phone = room
+    monkeypatch.setattr(live, "MAX_LIFETIME", 0.5)
+    host = phone.base_url.netloc.decode()
+    with student_socket(phone) as s:
+        s.sendall(
+            f"GET /question HTTP/1.1\r\nHost: {host}\r\nX-Room: {phone.headers['X-Room']}\r\n\r\n".encode()
+        )
+        got = b""
+        while not got.endswith(b"}"):
+            got += s.recv(65536)
+        assert got.startswith(b"HTTP/1.1 200")
+        s.sendall(f"GET /question HTTP/1.1\r\nHost: {host}\r\nX-A: b".encode())
+        assert s.recv(1) == b""
+
+
+def test_connections_per_ip_are_capped(client, room):
+    _, phone = room
+    held = [student_socket(phone) for _ in range(live.CONNECTIONS_PER_IP)]
+    extra = student_socket(phone)
+    try:
+        assert extra.recv(1) == b""
+    finally:
+        extra.close()
+        for s in held:
+            s.close()
+    for _ in range(20):
+        try:
+            assert phone.get("/question").status_code == 200
+            break
+        except httpx.TransportError:
+            time.sleep(0.1)
+    else:
+        pytest.fail("room did not accept connections after the idle ones closed")
+
+
+def test_submissions_are_limited_per_client_ip(client, room):
+    _, phone = room
+    for i in range(live.PER_IP):
+        assert phone.post("/submit", json=reply(i)).status_code == 200
+    assert phone.post("/submit", json=reply(99)).status_code == 429
+    assert phone.post("/submit", json=reply(0)).status_code == 200
+    assert live.save(live.current, main.Reply(**reply(99)), "192.168.1.9") == {
+        "ok": True
+    }
+
+
+def test_import_while_open_counts_toward_the_room_cap(client, room, monkeypatch):
+    uid, phone = room
+    monkeypatch.setattr(live, "LIMIT", 2)
+    items = [dict(reply(i), id=f"import-{i}") for i in range(2)]
+    url = "/api/lesson/" + uid + "/responses"
+    assert client.post(url, json={"rev": 1, "items": items}).status_code == 200
+    assert client.get("/api/live").json()["sent"] == 2
+    assert client.post(url, json={"rev": 2, "items": items}).status_code == 200
+    assert client.get("/api/live").json()["sent"] == 2
+    assert phone.post("/submit", json=reply(5)).status_code == 409
+
+
+def test_reopened_room_counts_existing_replies(client, monkeypatch):
+    monkeypatch.setattr(live, "interfaces", lambda: {"127.0.0.1": "Test"})
+    monkeypatch.setattr(live, "LIMIT", 2)
+    uid = insert(client)
+    url = "/api/lesson/" + uid
+    items = [reply(i) for i in range(2)]
+    assert (
+        client.post(url + "/responses", json={"rev": 1, "items": items}).status_code
+        == 200
+    )
+    opened = client.post(url + "/live", json={"address": "127.0.0.1", "rev": 2}).json()
+    try:
+        assert opened["sent"] == 2
+        parsed = urlsplit(opened["url"])
+        with httpx.Client(
+            base_url="http://" + parsed.netloc,
+            headers={"X-Room": parsed.fragment},
+            trust_env=False,
+            timeout=6,
+        ) as phone:
+            assert phone.post("/submit", json=reply(5)).status_code == 409
+    finally:
+        live.close()

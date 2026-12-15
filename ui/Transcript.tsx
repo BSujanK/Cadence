@@ -195,7 +195,12 @@ export function Transcript({ lesson, time, jump, settings, pulse }: Props) {
       <div className="readerTop">
         <div className="between">
           <h2>
-            Transcript <small>{report.wordCount.toLocaleString()} words</small>
+            Transcript{" "}
+            <small>
+              {report.wordCount === null
+                ? "word count unavailable"
+                : report.wordCount.toLocaleString() + " words"}
+            </small>
           </h2>
           <button
             className="text"
