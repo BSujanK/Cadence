@@ -184,6 +184,7 @@ def reconcile(rows, alternate, hints):
         ]
         a, b = ([token(w[2]) for w in src] for src in (words, others))
         confirmed = set()
+        disputed = set()
         for op, i, j, k, l in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
             if op == "equal":
                 for ix in range(i, j):
@@ -191,6 +192,7 @@ def reconcile(rows, alternate, hints):
                     if abs(other[0] - words[ix][0]) < 0.6 and other[3] >= 0.65:
                         confirmed.add(ix)
                 continue
+            disputed.update(range(i, j))
             if (
                 op != "replace"
                 or j - i != 1
@@ -228,7 +230,15 @@ def reconcile(rows, alternate, hints):
                 r"[A-Za-z]+[.,?!]?", old
             ):
                 continue
-            new = re.sub(r"[a-zA-Z]+", candidate[2].strip(".,?!"), old)
+            letters = "".join(c for c in candidate[2] if c.isalpha())
+            base = re.match(r"[A-Za-z]+", old).group()
+            if base.isupper() and len(base) > 1:
+                letters = letters.upper()
+            elif base[0].isupper():
+                letters = letters.capitalize()
+            else:
+                letters = letters.lower()
+            new = letters + old[len(base) :]
             updated = re.sub(
                 r"(?<!\w)" + re.escape(old) + r"(?!\w)",
                 lambda m, word=new: word,
@@ -241,9 +251,11 @@ def reconcile(rows, alternate, hints):
             words[i] = (orig[0], orig[1], new, candidate[3])
             fixes += 1
             confirmed.add(i)
-        if all(w[3] >= 0.4 or ix in confirmed for ix, w in enumerate(words)) and len(
-            confirmed
-        ) >= 0.8 * len(words):
+        if (
+            all(w[3] >= 0.4 or ix in confirmed for ix, w in enumerate(words))
+            and len(confirmed) >= 0.8 * len(words)
+            and disputed <= confirmed
+        ):
             row["verify"] = False
     return fixes
 
@@ -261,6 +273,9 @@ def transcribe(samples, length, progress, hints=""):
         )
 
     model = load("turbo")
+    language, probability, _ = model.detect_language(
+        samples[: 30 * 16000], vad_filter=True
+    )
     rows = []
     parts, _ = model.transcribe(
         samples,
@@ -307,6 +322,11 @@ def transcribe(samples, length, progress, hints=""):
         "checked": sum(r["verify"] for r in rows),
         "changes": 0,
     }
+    if language != "en" or probability < 0.8:
+        stats["language"] = {
+            "code": language,
+            "probability": round(float(probability), 2),
+        }
     # Merge neighboring uncertain spans so we listen to the audio only once per window.
     windows = []
     for i, r in enumerate(rows):
