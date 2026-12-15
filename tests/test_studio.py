@@ -1,5 +1,6 @@
 import json
 import secrets
+import tempfile
 import time
 
 import numpy as np
@@ -13,6 +14,7 @@ from service import coach, data, main, signals, text
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "HOME", tmp_path)
     main.attempts.clear()
+    main.failures.clear()
     with TestClient(main.app, headers={"X-Cadence": "studio"}) as c:
         yield c
 
@@ -265,3 +267,126 @@ def test_only_known_container(tmp_path):
     bad.write_bytes(b"not a valid file")
     with pytest.raises(ValueError):
         signals.probe(bad)
+
+
+def signin(c, name, password, create=False):
+    return c.post(
+        "/api/session", json={"name": name, "password": password, "create": create}
+    ).status_code
+
+
+def test_login_throttle_counts_only_failures_per_name(client):
+    for name in ("alice", "bob"):
+        assert signin(client, name, name * 6, True) == 200
+    for _ in range(12):
+        assert signin(client, "alice", "alice" * 6) == 200
+    for _ in range(main.FAILS_PER_NAME):
+        assert signin(client, "bob", "wrong password") == 401
+    assert signin(client, "bob", "bob" * 6) == 429
+    assert signin(client, "Bob", "wrong password") == 429
+    assert signin(client, "alice", "alice" * 6) == 200
+
+
+def test_login_throttle_caps_failures_across_names(client, monkeypatch):
+    monkeypatch.setattr(main, "FAILS_TOTAL", 4)
+    for i in range(4):
+        assert signin(client, f"nobody{i}", "wrong password") == 401
+    assert signin(client, "nobody9", "wrong password") == 429
+
+
+def test_session_cookie_is_scoped_to_the_port(client):
+    local = TestClient(
+        main.app, base_url="http://127.0.0.1:8764", headers={"X-Cadence": "studio"}
+    )
+    other = TestClient(
+        main.app, base_url="http://127.0.0.1:9000", headers={"X-Cadence": "studio"}
+    )
+    created = local.post(
+        "/api/session",
+        json={"name": "carol", "password": "carol" * 3, "create": True},
+    )
+    assert created.headers["set-cookie"].startswith("cadence-8764=")
+    assert local.get("/api/session").json()["name"] == "carol"
+    other.cookies.set("cadence-8764", local.cookies["cadence-8764"])
+    assert other.get("/api/session").json()["name"] is None
+    assert local.delete("/api/session").status_code == 200
+    assert local.get("/api/session").json()["name"] is None
+
+
+def test_password_and_other_validation_messages(client):
+    short = client.post(
+        "/api/session", json={"name": "dave", "password": "short", "create": True}
+    )
+    assert short.status_code == 422
+    assert short.json()["detail"] == "Use a password of 12 to 128 characters."
+    bad_name = client.post(
+        "/api/session", json={"name": "!", "password": "x" * 12, "create": True}
+    )
+    assert bad_name.status_code == 422
+    assert bad_name.json()["detail"].startswith("Check that you")
+
+
+def test_listing_offset_is_bounded(client):
+    register(client)
+    assert client.get("/api/lessons?offset=1000000").status_code == 200
+    assert client.get("/api/lessons?offset=9999999999999999999").status_code == 422
+    assert client.get("/api/lessons?offset=-1").status_code == 422
+
+
+def test_missing_video_file_is_404(client):
+    uid = insert(client)
+    (data.HOME / uid / "play.mp4").unlink()
+    r = client.get("/api/video/" + uid)
+    assert r.status_code == 404 and r.json()["detail"] == "The video file is missing."
+
+
+def upload(c, body, key):
+    return c.post(
+        "/api/upload",
+        headers={"Idempotency-Key": key},
+        files={"recording": ("clip.mp4", body)},
+        data={"profile": json.dumps(main.demo()["profile"]), "consent": "yes"},
+    )
+
+
+@pytest.mark.parametrize("body", [b"", b"short"])
+def test_tiny_upload_is_reported_as_empty(client, body):
+    register(client)
+    r = upload(client, body, "tiny-upload-" + str(len(body)))
+    assert r.status_code == 400 and r.json()["detail"] == "This file is empty."
+
+
+def test_upload_queue_is_capped_per_owner(client):
+    owner = register(client)
+    with data.db(True) as c:
+        for i in range(3):
+            c.execute(
+                "insert into lessons(id,owner,request,created,state,stage,profile) values(?,?,?,?,'running','Analyzing','{}')",
+                (f"busy{i}", owner, f"busy-{i}", data.now()),
+            )
+    r = upload(client, b"not a media file", "owner-one-upload")
+    assert r.status_code == 429 and r.json()["detail"].startswith("Three of your")
+    register(client)
+    assert upload(client, b"not a media file", "owner-two-upload").status_code == 415
+
+
+def test_upload_space_is_checked_before_the_body_is_spooled(client, monkeypatch):
+    register(client)
+    low = {tempfile.gettempdir(): 0, str(data.HOME): 10**15}
+    monkeypatch.setattr(main, "free_bytes", lambda p: low.get(str(p), 10**15))
+    r = upload(client, b"not a media file", "space-low-temp")
+    assert r.status_code == 507 and r.json()["detail"] == main.NO_SPACE
+    low = {tempfile.gettempdir(): 10**15, str(data.HOME): 0}
+    assert upload(client, b"not a media file", "space-low-home").status_code == 507
+    monkeypatch.setattr(main, "free_bytes", lambda p: 10**15)
+    assert upload(client, b"not a media file", "space-plenty").status_code == 415
+
+
+def test_import_rejects_a_term_outside_the_lesson(client):
+    uid = insert(client)
+    row = {"id": "fixture1", "clarity": 5, "feeling": "Interested", "term": "made up"}
+    r = client.post(
+        "/api/lesson/" + uid + "/responses", json={"rev": 1, "items": [row]}
+    )
+    assert r.status_code == 422 and "vocabulary" in r.json()["detail"]
+    assert not client.get("/api/lesson/" + uid).json()["replies"]
