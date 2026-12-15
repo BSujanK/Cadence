@@ -43,19 +43,39 @@ def suggest(text):
     return s[0] if s else None
 
 
-def score(items):
+AGREEMENT = {"am", "is", "are", "was", "were", "has", "have", "do", "does", "a", "an",
+             "this", "these", "that", "those"}
+
+
+def kind(good, bad):
+    a, b = explain.WORD.findall(good.lower()), explain.WORD.findall(bad.lower())
+    x, y = next((x, y) for x, y in zip(a, b) if x != y)
+    return "agreement" if x in AGREEMENT and y in AGREEMENT else "plural"
+
+
+def score(items, rows=None):
     natural = corrupted = flagged = fixed = wrong = 0
+    by_kind = {}
     t0 = time.perf_counter()
     for _, good, bad in items:
         natural += 1
-        flagged += suggest(good) is not None
+        on_good = suggest(good)
+        flagged += on_good is not None
         if bad is not None:
             corrupted += 1
             s = suggest(bad)
-            fixed += s is not None and s.lower() == good.lower()
-            wrong += s is not None and s.lower() != good.lower()
+            ok = s is not None and s.lower() == good.lower()
+            fixed += ok
+            wrong += s is not None and not ok
+            k = by_kind.setdefault(kind(good, bad), {"n": 0, "fixed": 0, "wrong": 0})
+            k["n"] += 1
+            k["fixed"] += ok
+            k["wrong"] += s is not None and not ok
+        if rows is not None:
+            rows.append({"good": good, "bad": bad, "on_good": on_good, "on_bad": s if bad is not None else None})
     calls = natural + corrupted
     return {
+        "by_error_kind": by_kind,
         "natural": natural,
         "flagged_natural": flagged,
         "flag_rate_natural": round(flagged / natural, 4),
@@ -79,7 +99,8 @@ if __name__ == "__main__":
             report["tune_half_a"][thr] = score([x for x in items if x[0] == 0])
             print(thr, report["tune_half_a"][thr], flush=True)
     else:
-        report["half_b"] = score([x for x in items if x[0] == 1])
+        report["rows"] = []
+        report["half_b"] = score([x for x in items if x[0] == 1], report["rows"])
         report["edit_threshold"] = getattr(language, "EDIT", None)
         print(report["half_b"], flush=True)
     json.dump(report, open(sys.argv[2], "w"), indent=1)
