@@ -201,6 +201,18 @@ def test_submissions_are_limited_per_client_ip(client, room):
     }
 
 
+def test_import_while_open_counts_toward_the_room_cap(client, room, monkeypatch):
+    uid, phone = room
+    monkeypatch.setattr(live, "LIMIT", 2)
+    items = [dict(reply(i), id=f"import-{i}") for i in range(2)]
+    url = "/api/lesson/" + uid + "/responses"
+    assert client.post(url, json={"rev": 1, "items": items}).status_code == 200
+    assert client.get("/api/live").json()["sent"] == 2
+    assert client.post(url, json={"rev": 2, "items": items}).status_code == 200
+    assert client.get("/api/live").json()["sent"] == 2
+    assert phone.post("/submit", json=reply(5)).status_code == 409
+
+
 def test_reopened_room_counts_existing_replies(client, monkeypatch):
     monkeypatch.setattr(live, "interfaces", lambda: {"127.0.0.1": "Test"})
     monkeypatch.setattr(live, "LIMIT", 2)

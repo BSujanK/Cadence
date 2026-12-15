@@ -655,16 +655,19 @@ def respond(uid: str, b: Batch, owner=_AUTH):
     except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
         logger.warning("sentiment_unavailable")
         tones = iter(["Uncertain"] * len(texts))
-    with db(True) as c:
+    with live.lock, db(True) as c:
         if lesson(c, uid, owner)["rev"] != b.rev:
             fail(409, "Refresh and import the responses again.")
+        inserted = 0
         for item in b.items:
             row = {**item.model_dump(), "tone": next(tones) if item.text else ""}
-            c.execute(
+            inserted += c.execute(
                 "insert or ignore into replies values(?,?,?)",
                 (uid, item.id, json.dumps(row)),
-            )
+            ).rowcount
         c.execute("update lessons set rev=rev+1 where id=?", (uid,))
+        if live.current and live.current.uid == uid:
+            live.current.sent += inserted
     return detail(uid, owner)
 
 
