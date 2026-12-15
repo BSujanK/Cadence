@@ -1,6 +1,7 @@
 """Cadence desktop entry point. No public listener."""
 
 import json
+import socket
 import threading
 import time
 import urllib.request
@@ -16,6 +17,15 @@ def ready(url):
             return body.get("service") == "cadence" and body.get("ready")
     except (OSError, ValueError):
         return False
+
+
+def port_free(port):
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
 
 
 def verify():
@@ -67,6 +77,10 @@ def start():
         if not args.no_browser:
             webbrowser.open(url)
         return
+    if not port_free(args.port):
+        raise SystemExit(
+            f"Port {args.port} is in use by another program. Close it, or run with --port."
+        )
     verify()
     import uvicorn
 
