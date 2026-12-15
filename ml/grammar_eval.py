@@ -8,6 +8,9 @@ the report uses half B only.
 
 Usage, from the checkout root:
   python -m ml.grammar_eval <teacher_labels.json> <out.json> [--tune]
+  python -m ml.grammar_eval <teacher_labels.json> <out.json> --fresh <seen_labels.json> <limit>
+--fresh scores both halves of the sentences absent from seen_labels.json (the first <limit>), for a
+look at data neither the threshold choice nor an earlier report used.
 """
 
 import hashlib
@@ -92,7 +95,15 @@ if __name__ == "__main__":
     rows = json.load(open(sys.argv[1], encoding="utf8"))
     items = pairs(rows)
     report = {"half_b": None}
-    if "--tune" in sys.argv:
+    if "--fresh" in sys.argv:
+        i = sys.argv.index("--fresh")
+        seen = {r["text"] for r in json.load(open(sys.argv[i + 1], encoding="utf8"))}
+        fresh = [x for x in items if x[1] not in seen][: int(sys.argv[i + 2])]
+        report["rows"] = []
+        report["fresh"] = score(fresh, report["rows"])
+        report["edit_threshold"] = getattr(language, "EDIT", None)
+        print(report["fresh"], flush=True)
+    elif "--tune" in sys.argv:
         report["tune_half_a"] = {}
         for thr in (0.5, 0.6, 0.7, 0.8, 0.9):
             language.EDIT = thr
