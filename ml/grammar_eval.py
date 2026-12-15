@@ -1,0 +1,85 @@
+"""Score this checkout's grammar suggestion (language.grammatical + explain.grammar_edit) on held-out speech.
+
+Input: teacher_labels.json from the cadence-grammar-distil Kaggle kernel. Its validation rows are MNLI
+"telephone" and "fiction" sentences (natural), each followed by a copy with one injected closed-class
+error (corrupted). A suggestion on a corrupted row is right only if it restores the original sentence.
+Rows are halved by a hash of the natural sentence: --tune sweeps the tagger threshold on half A;
+the report uses half B only.
+
+Usage, from the checkout root:
+  python -m ml.grammar_eval <teacher_labels.json> <out.json> [--tune]
+"""
+
+import hashlib
+import json
+import re
+import sys
+import time
+
+from service import explain, language
+
+SYMBOLS = re.compile(r"[={}<>]|https?://")
+
+
+def pairs(rows):
+    valid = [r for r in rows if r["split"] == "valid"]
+    out = []
+    for i, r in enumerate(valid):
+        if r["kind"] != "natural":
+            continue
+        bad = valid[i + 1]["text"] if i + 1 < len(valid) and valid[i + 1]["kind"] == "corrupted" else None
+        if bad is not None:
+            a, b = explain.WORD.findall(r["text"]), explain.WORD.findall(bad)
+            assert len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 1, (r["text"], bad)
+        half = int(hashlib.sha1(r["text"].encode()).hexdigest(), 16) % 2
+        out.append((half, r["text"], bad))
+    return out
+
+
+def suggest(text):
+    if not 3 <= len(explain.WORD.findall(text)) <= 55 or SYMBOLS.search(text):
+        return None
+    s = explain.grammar_edit(text, language.grammatical(text))
+    return s[0] if s else None
+
+
+def score(items):
+    natural = corrupted = flagged = fixed = wrong = 0
+    t0 = time.perf_counter()
+    for _, good, bad in items:
+        natural += 1
+        flagged += suggest(good) is not None
+        if bad is not None:
+            corrupted += 1
+            s = suggest(bad)
+            fixed += s is not None and s.lower() == good.lower()
+            wrong += s is not None and s.lower() != good.lower()
+    calls = natural + corrupted
+    return {
+        "natural": natural,
+        "flagged_natural": flagged,
+        "flag_rate_natural": round(flagged / natural, 4),
+        "corrupted": corrupted,
+        "fixed": fixed,
+        "wrong_edit_on_corrupted": wrong,
+        "recall": round(fixed / corrupted, 4),
+        "precision_on_corrupted": round(fixed / max(1, fixed + wrong), 4),
+        "ms_per_sentence": round(1000 * (time.perf_counter() - t0) / calls, 1),
+    }
+
+
+if __name__ == "__main__":
+    rows = json.load(open(sys.argv[1], encoding="utf8"))
+    items = pairs(rows)
+    report = {"half_b": None}
+    if "--tune" in sys.argv:
+        report["tune_half_a"] = {}
+        for thr in (0.5, 0.6, 0.7, 0.8, 0.9):
+            language.EDIT = thr
+            report["tune_half_a"][thr] = score([x for x in items if x[0] == 0])
+            print(thr, report["tune_half_a"][thr], flush=True)
+    else:
+        report["half_b"] = score([x for x in items if x[0] == 1])
+        report["edit_threshold"] = getattr(language, "EDIT", None)
+        print(report["half_b"], flush=True)
+    json.dump(report, open(sys.argv[2], "w"), indent=1)
