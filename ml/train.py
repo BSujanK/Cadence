@@ -16,18 +16,21 @@ from sklearn.model_selection import StratifiedGroupKFold
 from service.text import ROOT, clean, embed
 
 path = ROOT / "work/comments.csv"
+DIGEST = "f9dc6042c74f5ef725e77289f896e86ddff849cbd1c2fafda4523927c131087b"
 path.parent.mkdir(exist_ok=True)
 if not path.exists():
     resp = requests.get(
-        "https://raw.githubusercontent.com/mbalvi/student_feedback_data/main/Student_Feedback.csv",
+        "https://raw.githubusercontent.com/mbalvi/student_feedback_data/3afc71127af48aefbe85e040964e343d404fd1ce/Student_Feedback.csv",
         timeout=30,
     )
     resp.raise_for_status()
-    path.write_bytes(resp.content)
-assert (
-    hashlib.sha256(path.read_bytes()).hexdigest()
-    == "f9dc6042c74f5ef725e77289f896e86ddff849cbd1c2fafda4523927c131087b"
-)
+    temp = path.with_suffix(".part")
+    temp.write_bytes(resp.content)
+    if hashlib.sha256(temp.read_bytes()).hexdigest() != DIGEST:
+        temp.unlink()
+        raise SystemExit("Downloaded comments failed verification")
+    temp.replace(path)
+assert hashlib.sha256(path.read_bytes()).hexdigest() == DIGEST
 labels = ["Negative", "Positive", "Neutral"]
 groups = {}
 for r in csv.DictReader(path.open(encoding="cp1252")):
@@ -66,6 +69,7 @@ def stats(a, b):
 
 
 report = {
+    "status": "rejected candidate, superseded by ml/refit.py",
     "labels": labels,
     "retained": len(y),
     "split_counts": [np.bincount(y[idx]).tolist() for idx in (train, valid, test)],
