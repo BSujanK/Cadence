@@ -260,6 +260,6 @@ torch.onnx.export(
 )
 from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: E402
 
-quantize_dynamic(OUT + "tagger.onnx", OUT + "tagger_quantized.onnx", weight_type=QuantType.QInt8)
+quantize_dynamic(OUT + "tagger.onnx", OUT + "tagger_quantized.onnx", weight_type=QuantType.QInt8, per_channel=True, reduce_range=True)
 os.remove(OUT + "tagger.onnx")
 print("exported", os.path.getsize(OUT + "tagger_quantized.onnx"), flush=True)

@@ -189,7 +189,7 @@ torch.onnx.export(
 )
 from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: E402
 
-quantize_dynamic(OUT + "model.onnx", OUT + "model_quantized.onnx", weight_type=QuantType.QInt8)
+quantize_dynamic(OUT + "model.onnx", OUT + "model_quantized.onnx", weight_type=QuantType.QInt8, per_channel=True, reduce_range=True)
 import onnxruntime as ort  # noqa: E402
 
 sess = ort.InferenceSession(OUT + "model_quantized.onnx", providers=["CPUExecutionProvider"])

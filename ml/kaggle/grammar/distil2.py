@@ -274,7 +274,7 @@ def train_student(name, short):
     )
     from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: E402
 
-    quantize_dynamic(D + "tagger.onnx", D + "tagger_quantized.onnx", weight_type=QuantType.QInt8)
+    quantize_dynamic(D + "tagger.onnx", D + "tagger_quantized.onnx", weight_type=QuantType.QInt8, per_channel=True, reduce_range=True)
     os.remove(D + "tagger.onnx")
     print("exported", os.path.getsize(D + "tagger_quantized.onnx"), flush=True)
 
