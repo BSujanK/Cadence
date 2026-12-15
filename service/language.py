@@ -1,6 +1,7 @@
 """Private CPU inference. Never send lecture or class data to a model provider."""
 
 import json
+import re
 from functools import lru_cache
 from threading import Lock
 
@@ -51,37 +52,65 @@ def compare(reference, statement):
     return labels[str(i)], float(prob[i])
 
 
+# A word tagger distilled from the T5 grammar model plus explain.grammar_edit (ml/kaggle/grammar).
+# It proposes at most one closed-class word swap; grammar_edit still decides whether to accept it.
+# The this/these/that/those swaps are switched off: on held-out conversational speech they made most
+# of the tagger's suggestions on correct sentences ("those dancing bears" -> "that").
+EDIT = 0.7
+OFF = {"TO_this", "TO_these", "TO_that", "TO_those"}
+WORD = re.compile(r"[\w’'-]+")
+
+
 @lru_cache(1)
-def grammar_model():
-    return load(
-        "grammar",
-        ["encoder_model_quantized.onnx", "decoder_model_merged_quantized.onnx"],
-    )
+def tagger():
+    t, m = load("tagger", ["tagger_quantized.onnx"])
+    names = json.loads((ROOT / "weights/tagger/config.json").read_text())["id2label"]
+    labels = [names[str(i)] for i in range(len(names))]
+    return t, m, labels, np.array([i > 0 and n not in OFF for i, n in enumerate(labels)])
+
+
+def swap(word, label):
+    w = word.lower()
+    if label.startswith("TO_"):
+        return label[3:]
+    if label == "ADD_S":
+        return w + "s"
+    if label == "ADD_ES":
+        return w + "es"
+    if label == "DROP_ES" and w.endswith("es"):
+        return w[:-2]
+    if label == "DROP_S" and w.endswith("s"):
+        return w[:-1]
+    return None
 
 
 def grammatical(text):
-    t, enc, dec = grammar_model()
-    ids = np.array([t.encode("grammar: " + text).ids], np.int64)
-    if ids.shape[1] > 90:
+    t, m, labels, on = tagger()
+    enc = t.encode(text)
+    if len(enc.ids) > 128:
         return text
-    mask = np.ones_like(ids)
-    hidden = enc.run(None, {"input_ids": ids, "attention_mask": mask})[0]
-    past = [i.name for i in dec.get_inputs() if i.name.startswith("past_key_values")]
-    feed = {k: np.empty((1, 12, 0, 64), dtype=np.float32) for k in past}
-    feed.update(encoder_hidden_states=hidden, encoder_attention_mask=mask)
-    toks = []
-    current = 0
-    for _ in range(ids.shape[1] + 8):
-        feed.update(
-            input_ids=np.array([[current]], dtype=np.int64),
-            use_cache_branch=np.array([bool(toks)], dtype=bool),
-        )
-        scores, *present = dec.run(None, feed)
-        current = int(scores[0, -1].argmax())
-        if current == 1:
-            return t.decode(toks, skip_special_tokens=True).strip()
-        for key, v in zip(past, present, strict=True):
-            if not toks or ".decoder." in key:
-                feed[key] = v
-        toks.append(current)
-    return text
+    ids = np.array([enc.ids], np.int64)
+    logits = m.run(
+        None,
+        {
+            "input_ids": ids,
+            "attention_mask": np.ones_like(ids),
+            "token_type_ids": np.zeros_like(ids),
+        },
+    )[0][0]
+    prob = np.exp(logits - logits.max(axis=1, keepdims=True))
+    prob /= prob.sum(axis=1, keepdims=True)
+    first = {}
+    for i, (a, b) in enumerate(enc.offsets):
+        if b > a:
+            first.setdefault(a, i)
+    edit = np.where(on, prob, 0)
+    best = None
+    for w in WORD.finditer(text):
+        i = first.get(w.start())
+        if i is not None and edit[i].sum() >= EDIT and (best is None or edit[i].sum() > best[0]):
+            best = (edit[i].sum(), w, labels[int(edit[i].argmax())])
+    if best is None:
+        return text
+    new = swap(best[1].group(), best[2])
+    return text if new is None else text[: best[1].start()] + new + text[best[1].end() :]
