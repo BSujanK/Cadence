@@ -50,13 +50,9 @@ for family, snapshot, files in [
         ["config.json", "tokenizer.json", "onnx/model_quantized.onnx"],
     ),
     (
-        "grammar",
-        "Xenova/t5-base-grammar-correction/resolve/c439d702d7b7b178b96b64d4dc4537308963c271",
-        [
-            "tokenizer.json",
-            "onnx/encoder_model_quantized.onnx",
-            "onnx/decoder_model_merged_quantized.onnx",
-        ],
+        "tagger",
+        "BSujanK/cadence-grammar-tagger/resolve/3f5c70a1cd14bacb43fda6951d449f37c6fc3b63",
+        ["config.json", "tokenizer.json", "tagger_quantized.onnx"],
     ),
 ]:
     for file in files:
