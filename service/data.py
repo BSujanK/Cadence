@@ -15,6 +15,7 @@ from .text import ROOT
 
 HOME = Path(os.environ.get("CADENCE_HOME", ROOT / "state")).resolve()
 log = logging.getLogger("cadence")
+SWEEP = 3
 
 
 def now():
@@ -87,11 +88,36 @@ def cleanup(uid):
         c.execute("delete from lessons where id=? and state='deleting'", (uid,))
 
 
+def sweep():
+    with db() as c:
+        deleting = [
+            r[0] for r in c.execute("select id from lessons where state='deleting'")
+        ]
+    for uid in deleting:
+        try:
+            cleanup(uid)
+        except (OSError, ValueError):
+            log.warning("delete_pending")
+
+
+def terminate(proc):
+    # Killing only the analysis process leaves its ffmpeg child running on Windows.
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+            capture_output=True,
+            check=False,
+        )
+    proc.kill()
+    proc.wait(timeout=10)
+
+
 def process(row, stop):
     uid = row["id"]
     home = HOME / uid
     profile = json.loads(row["profile"])
     started = time.monotonic()
+    swept = started
     proc = None
     try:
         with open(home / "stages", "w", encoding="utf8") as stdout:
@@ -120,6 +146,11 @@ def process(row, stop):
             last = None
             while proc.poll() is None:
                 if stop.wait(0.65):
+                    with db(True) as c:
+                        c.execute(
+                            "update lessons set state='queued',stage='Queued',progress=0,attempt=max(attempt-1,0) where id=? and state='running'",
+                            (uid,),
+                        )
                     return
                 if time.monotonic() - started > 12 * 3600:
                     raise TimeoutError()
@@ -130,6 +161,9 @@ def process(row, stop):
                         "select 1 from lessons where id=? and state='running'", (uid,)
                     ).fetchone():
                         return
+                if time.monotonic() - swept >= SWEEP:
+                    sweep()
+                    swept = time.monotonic()
                 if current and current != last:
                     try:
                         stage, n = json.loads(current)
@@ -158,25 +192,29 @@ def process(row, stop):
         )
     except Exception as e:  # noqa: BLE001 - persist failure without leaking recording details
         log.warning("analysis_error type=%s", type(e).__name__)
-        with db(True) as c:
-            c.execute(
-                "update lessons set state='failed',stage='We could not finish. Check that the video plays, then try again.' where id=? and state='running'",
-                (uid,),
-            )
+        for tries in range(3):
+            try:
+                with db(True) as c:
+                    c.execute(
+                        "update lessons set state='failed',stage='We could not finish. Check that the video plays, then try again.' where id=? and state='running'",
+                        (uid,),
+                    )
+                break
+            except sqlite3.OperationalError:
+                if tries == 2:
+                    raise
+                time.sleep(1)
     finally:
         if proc and proc.poll() is None:
-            proc.kill()
-            proc.wait(timeout=10)
+            terminate(proc)
         (home / "result.tmp").unlink(missing_ok=True)
 
 
 def worker(stop):
     while not stop.is_set():
         try:
+            sweep()
             with db(True) as c:
-                deleting = c.execute(
-                    "select id from lessons where state='deleting'"
-                ).fetchall()
                 row = c.execute(
                     "select * from lessons where state='queued' order by created,id limit 1"
                 ).fetchone()
@@ -185,11 +223,6 @@ def worker(stop):
                         "update lessons set state='running',stage='Starting',attempt=attempt+1 where id=?",
                         (row["id"],),
                     )
-            for r in deleting:
-                try:
-                    cleanup(r[0])
-                except OSError:
-                    log.warning("delete_pending")
             if row:
                 process(row, stop)
             else:
