@@ -186,13 +186,18 @@ export async function api<T>(
   }
   return settle(res.status, await res.json().catch(() => ({})), route, method);
 }
-export function upload<T>(
+export async function upload<T>(
   route: string,
   body: FormData,
   key: string,
   progress: (percent: number) => void,
   signal: AbortSignal,
 ): Promise<T> {
+  const space = await api<{ ok: boolean; detail: string | null }>(
+    "upload/space?size=" + (body.get("recording") as File).size,
+  );
+  if (!space.ok) throw new Error(space.detail ?? unreachable);
+  if (signal.aborted) throw new Cancelled();
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/" + route);

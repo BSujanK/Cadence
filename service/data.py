@@ -96,7 +96,7 @@ def sweep():
     for uid in deleting:
         try:
             cleanup(uid)
-        except (OSError, ValueError):
+        except (OSError, ValueError, sqlite3.OperationalError):
             log.warning("delete_pending")
 
 
@@ -104,7 +104,17 @@ def terminate(proc):
     # Killing only the analysis process leaves its ffmpeg child running on Windows.
     if sys.platform == "win32":
         subprocess.run(
-            ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+            [
+                os.path.join(
+                    os.environ.get("SystemRoot", r"C:\Windows"),
+                    "System32",
+                    "taskkill.exe",
+                ),
+                "/T",
+                "/F",
+                "/PID",
+                str(proc.pid),
+            ],
             capture_output=True,
             check=False,
         )
@@ -146,11 +156,14 @@ def process(row, stop):
             last = None
             while proc.poll() is None:
                 if stop.wait(0.65):
-                    with db(True) as c:
-                        c.execute(
-                            "update lessons set state='queued',stage='Queued',progress=0,attempt=max(attempt-1,0) where id=? and state='running'",
-                            (uid,),
-                        )
+                    try:
+                        with db(True) as c:
+                            c.execute(
+                                "update lessons set state='queued',stage='Queued',progress=0,attempt=max(attempt-1,0) where id=? and state='running'",
+                                (uid,),
+                            )
+                    except sqlite3.OperationalError:
+                        log.warning("requeue_deferred")
                     return
                 if time.monotonic() - started > 12 * 3600:
                     raise TimeoutError()

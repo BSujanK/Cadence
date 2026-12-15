@@ -63,17 +63,28 @@ def recent(q):
     return len(q)
 
 
-def refuse(name):
+def reserve(name, stamp):
+    for k in [k for k, q in failures.items() if not recent(q)]:
+        del failures[k]
+    attempts.append(stamp)
+    failures.setdefault(name, deque()).append(stamp)
+
+
+def release(name, stamp):
     with guard:
-        attempts.append(now())
-        for k in [k for k, q in failures.items() if not recent(q)]:
-            del failures[k]
-        failures.setdefault(name, deque()).append(now())
-    fail(401, "Check your username and password.")
+        attempts.remove(stamp)
+        failures[name].remove(stamp)
 
 
 def free_bytes(path):
     return shutil.disk_usage(path).free
+
+
+def enough_space(size):
+    return all(
+        free_bytes(folder) >= 2 * size + 4 * 1024**3
+        for folder in (tempfile.gettempdir(), data.HOME)
+    )
 
 
 def cookie(request):
@@ -152,10 +163,7 @@ async def boundaries(request, call_next):
             or request.headers.get("sec-fetch-site") == "cross-site"
         ):
             return JSONResponse({"detail": "Open Cadence directly."}, 403)
-        if request.url.path == "/api/upload" and any(
-            free_bytes(folder) < 2 * int(length) + 4 * 1024**3
-            for folder in (tempfile.gettempdir(), data.HOME)
-        ):
+        if request.url.path == "/api/upload" and not enough_space(int(length)):
             return JSONResponse({"detail": NO_SPACE}, 507)
     res = await call_next(request)
     res.headers.update(
@@ -283,12 +291,15 @@ def me(request: Request):
 @app.post("/api/session")
 def login(body: Login, request: Request):
     name = body.name.lower()
+    stamp = now()
     with guard:
         if (
             recent(attempts) >= FAILS_TOTAL
             or recent(failures.get(name, deque())) >= FAILS_PER_NAME
         ):
             fail(429, "Wait a minute before trying again.")
+        if not body.create:
+            reserve(name, stamp)
     with db() as c:
         r = c.execute("select * from teachers where name=?", (body.name,)).fetchone()
     if body.create:
@@ -304,11 +315,12 @@ def login(body: Login, request: Request):
         try:
             if not r:
                 ph.hash(body.password)
-                refuse(name)
+                fail(401, "Check your username and password.")
             ph.verify(r["hashed"], body.password)
             owner = r["id"]
+            release(name, stamp)
         except VerificationError:
-            refuse(name)
+            fail(401, "Check your username and password.")
     secret = secrets.token_urlsafe(32)
     with db(True) as c:
         c.execute(
@@ -353,6 +365,12 @@ def check_queue(c, owner):
 
 _AUTH = Depends(auth)
 _RECORDING = File()
+
+
+@app.get("/api/upload/space")
+def upload_space(size: Annotated[int, Query(ge=0, le=CAP)], owner=_AUTH):
+    ok = enough_space(size)
+    return {"ok": ok, "detail": None if ok else NO_SPACE}
 
 
 @app.post("/api/upload", status_code=202)
@@ -655,17 +673,18 @@ def respond(uid: str, b: Batch, owner=_AUTH):
     except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
         logger.warning("sentiment_unavailable")
         tones = iter(["Uncertain"] * len(texts))
-    with live.lock, db(True) as c:
-        if lesson(c, uid, owner)["rev"] != b.rev:
-            fail(409, "Refresh and import the responses again.")
-        inserted = 0
-        for item in b.items:
-            row = {**item.model_dump(), "tone": next(tones) if item.text else ""}
-            inserted += c.execute(
-                "insert or ignore into replies values(?,?,?)",
-                (uid, item.id, json.dumps(row)),
-            ).rowcount
-        c.execute("update lessons set rev=rev+1 where id=?", (uid,))
+    with live.lock:
+        with db(True) as c:
+            if lesson(c, uid, owner)["rev"] != b.rev:
+                fail(409, "Refresh and import the responses again.")
+            inserted = 0
+            for item in b.items:
+                row = {**item.model_dump(), "tone": next(tones) if item.text else ""}
+                inserted += c.execute(
+                    "insert or ignore into replies values(?,?,?)",
+                    (uid, item.id, json.dumps(row)),
+                ).rowcount
+            c.execute("update lessons set rev=rev+1 where id=?", (uid,))
         if live.current and live.current.uid == uid:
             live.current.sent += inserted
     return detail(uid, owner)

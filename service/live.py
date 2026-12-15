@@ -292,8 +292,14 @@ class StudentProtocol(H11Protocol):
         super().connection_made(transport)
         self.head_timer = self.loop.call_later(HEAD_TIMEOUT, self.head_overdue)
         self.life_timer = self.loop.call_later(MAX_LIFETIME, transport.close)
+        if self.client is None:
+            transport.close()
+            return
         ip = self.client[0]
-        if sum(c.client[0] == ip for c in self.connections) > CONNECTIONS_PER_IP:
+        if (
+            sum(1 for c in self.connections if c.client and c.client[0] == ip)
+            > CONNECTIONS_PER_IP
+        ):
             transport.close()
 
     def head_overdue(self):
