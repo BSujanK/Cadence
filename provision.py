@@ -70,24 +70,23 @@ def sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def download(name, temp):
+    with requests.get(SOURCES[name], stream=True, timeout=(15, 100)) as r:
+        r.raise_for_status()
+        with open(temp, "wb") as f:
+            f.writelines(r.iter_content(262144))
+
+
 def fetch(name):
     p = BASE / "weights" / name
     p.parent.mkdir(exist_ok=True, parents=True)
     if p.exists() and sha(p) == expected.get(name):
         return name, expected[name]
     temp = p.with_suffix(".part")
+    mismatched = False
     for i in range(3):
         try:
-            with requests.get(SOURCES[name], stream=True, timeout=(15, 100)) as r:
-                r.raise_for_status()
-                with open(temp, "wb") as f:
-                    f.writelines(r.iter_content(262144))
-            digest = sha(temp)
-            if name in expected and digest != expected[name]:
-                raise ValueError("Model failed verification: " + name)
-            temp.replace(p)
-            print("Verified", name, p.stat().st_size, flush=True)
-            return name, digest
+            download(name, temp)
         except requests.RequestException as e:
             print(
                 name,
@@ -96,6 +95,18 @@ def fetch(name):
                 flush=True,
             )
             time.sleep(2**i)
+            continue
+        digest = sha(temp)
+        if name in expected and digest != expected[name]:
+            temp.unlink()
+            if mismatched:
+                raise ValueError("Model failed verification: " + name)
+            mismatched = True
+            print("Digest mismatch, retrying", name, flush=True)
+            continue
+        temp.replace(p)
+        print("Verified", name, p.stat().st_size, flush=True)
+        return name, digest
     raise RuntimeError("Download failed: " + name)
 
 
