@@ -4,12 +4,13 @@ import logging
 import secrets
 import shutil
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
 from contextlib import asynccontextmanager
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 import markdown
 from argon2 import PasswordHasher
@@ -21,6 +22,7 @@ from fastapi import (
     Form,
     Header,
     HTTPException,
+    Query,
     Request,
     UploadFile,
 )
@@ -39,8 +41,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 logger = logging.getLogger("cadence")
 ph = PasswordHasher()
 attempts = deque()
+failures = {}
 guard = threading.Lock()
 CAP = 2 * 1024**3
+NO_SPACE = "Free up space for the video plus another 4 GB on this computer."
+FAILS_PER_NAME = 10
+FAILS_TOTAL = 100
 
 
 def digest(x):
@@ -49,6 +55,33 @@ def digest(x):
 
 def fail(n, msg):
     raise HTTPException(n, msg)
+
+
+def recent(q):
+    while q and q[0] < now() - 60:
+        q.popleft()
+    return len(q)
+
+
+def refuse(name):
+    with guard:
+        attempts.append(now())
+        for k in [k for k, q in failures.items() if not recent(q)]:
+            del failures[k]
+        failures.setdefault(name, deque()).append(now())
+    fail(401, "Check your username and password.")
+
+
+def free_bytes(path):
+    return shutil.disk_usage(path).free
+
+
+def cookie(request):
+    return "cadence-" + str(request.scope["server"][1])
+
+
+def token(request):
+    return request.cookies.get(cookie(request), "")
 
 
 @asynccontextmanager
@@ -86,6 +119,8 @@ app.add_middleware(
 
 @app.exception_handler(RequestValidationError)
 async def invalid(req, exc):
+    if any(e["loc"] == ("body", "password") for e in exc.errors()):
+        return JSONResponse({"detail": "Use a password of 12 to 128 characters."}, 422)
     return JSONResponse(
         {
             "detail": "Check that you’ve filled in each required field and selected a supported file."
@@ -117,6 +152,11 @@ async def boundaries(request, call_next):
             or request.headers.get("sec-fetch-site") == "cross-site"
         ):
             return JSONResponse({"detail": "Open Cadence directly."}, 403)
+        if request.url.path == "/api/upload" and any(
+            free_bytes(folder) < 2 * int(length) + 4 * 1024**3
+            for folder in (tempfile.gettempdir(), data.HOME)
+        ):
+            return JSONResponse({"detail": NO_SPACE}, 507)
     res = await call_next(request)
     res.headers.update(
         {
@@ -212,7 +252,7 @@ def session(request: Request):
     with db() as c:
         row = c.execute(
             "select teachers.* from sessions join teachers on teachers.id=sessions.owner where digest=? and expires>?",
-            (digest(request.cookies.get("cadence", "")), now()),
+            (digest(token(request)), now()),
         ).fetchone()
     return row
 
@@ -241,13 +281,14 @@ def me(request: Request):
 
 
 @app.post("/api/session")
-def login(body: Login):
+def login(body: Login, request: Request):
+    name = body.name.lower()
     with guard:
-        while attempts and attempts[0] < now() - 60:
-            attempts.popleft()
-        if len(attempts) >= 10:
+        if (
+            recent(attempts) >= FAILS_TOTAL
+            or recent(failures.get(name, deque())) >= FAILS_PER_NAME
+        ):
             fail(429, "Wait a minute before trying again.")
-        attempts.append(now())
     with db() as c:
         r = c.execute("select * from teachers where name=?", (body.name,)).fetchone()
     if body.create:
@@ -263,18 +304,20 @@ def login(body: Login):
         try:
             if not r:
                 ph.hash(body.password)
-                fail(401, "Check your username and password.")
+                refuse(name)
             ph.verify(r["hashed"], body.password)
             owner = r["id"]
         except VerificationError:
-            fail(401, "Check your username and password.")
-    token = secrets.token_urlsafe(32)
+            refuse(name)
+    secret = secrets.token_urlsafe(32)
     with db(True) as c:
         c.execute(
-            "insert into sessions values(?,?,?)", (digest(token), owner, now() + 43200)
+            "insert into sessions values(?,?,?)", (digest(secret), owner, now() + 43200)
         )
     res = JSONResponse({"name": body.name})
-    res.set_cookie("cadence", token, httponly=True, samesite="strict", max_age=43200)
+    res.set_cookie(
+        cookie(request), secret, httponly=True, samesite="strict", max_age=43200
+    )
     return res
 
 
@@ -283,12 +326,29 @@ def logout(request: Request):
     with db(True) as c:
         c.execute(
             "delete from sessions where digest=?",
-            (digest(request.cookies.get("cadence", "")),),
+            (digest(token(request)),),
         )
-    live.close(login=digest(request.cookies.get("cadence", "")))
+    live.close(login=digest(token(request)))
     response = JSONResponse({})
-    response.delete_cookie("cadence")
+    response.delete_cookie(cookie(request))
     return response
+
+
+def check_queue(c, owner):
+    total, mine = c.execute(
+        "select count(*),coalesce(sum(owner=?),0) from lessons where state in ('queued','running')",
+        (owner,),
+    ).fetchone()
+    if mine >= 3:
+        fail(
+            429,
+            "Three of your lessons are still being analyzed. Try again when one finishes.",
+        )
+    if total >= 8:
+        fail(
+            429,
+            "Several lessons are still being analyzed. Try again in a few minutes.",
+        )
 
 
 _AUTH = Depends(auth)
@@ -313,21 +373,14 @@ def upload(
         ).fetchone()
         if r:
             return {"id": r[0]}
-        if (
-            c.execute(
-                "select count(*) from lessons where state in ('queued','running')"
-            ).fetchone()[0]
-            >= 8
-        ):
-            fail(
-                429,
-                "Several lessons are still being analyzed. Try again in a few minutes.",
-            )
+        check_queue(c, owner)
     size = recording.size or 0
-    if size < 12 or size > CAP:
+    if size < 12:
+        fail(400, "This file is empty.")
+    if size > CAP:
         fail(413, "Use a file up to 2 GB.")
     if shutil.disk_usage(data.HOME).free < size + 4 * 1024**3:
-        fail(507, "Free up space for the video plus another 4 GB on this computer.")
+        fail(507, NO_SPACE)
     sample = recording.file.read(12)
     recording.file.seek(0)
     if sample[4:8] != b"ftyp" and not sample.startswith(b"\x1aE\xdf\xa3"):
@@ -346,16 +399,7 @@ def upload(
             ).fetchone()
             if r:
                 return {"id": r[0]}
-            if (
-                c.execute(
-                    "select count(*) from lessons where state in ('queued','running')"
-                ).fetchone()[0]
-                >= 8
-            ):
-                fail(
-                    429,
-                    "Several lessons are still being analyzed. Try again in a few minutes.",
-                )
+            check_queue(c, owner)
             c.execute(
                 "insert into lessons(id,owner,request,created,state,stage,profile) values(?,?,?,?,'queued','Queued',?)",
                 (uid, owner, key, now(), p.model_dump_json()),
@@ -368,7 +412,7 @@ def upload(
 
 
 @app.get("/api/lessons")
-def listing(owner=_AUTH, offset: int = 0):
+def listing(owner=_AUTH, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0):
     with db() as c:
         rows = c.execute(
             """select id,created,state,progress,stage,profile,
@@ -378,7 +422,7 @@ def listing(owner=_AUTH, offset: int = 0):
             (select count(*) from replies where lesson=lessons.id and json_extract(body,'$.answer') is not null) attempts,
             (select count(*) from replies where lesson=lessons.id and json_extract(body,'$.answer')=json_extract(lessons.profile,'$.correct')) correct
             from lessons where owner=? and state!='deleting' order by created desc,id desc limit 51 offset ?""",
-            (owner, max(offset, 0)),
+            (owner, offset),
         ).fetchall()
     return {
         "items": [{**dict(r), "profile": json.loads(r["profile"])} for r in rows[:50]],
@@ -528,7 +572,10 @@ def video(uid: str, request: Request):
     with db() as c:
         if lesson(c, uid, owner)["state"] != "ready":
             fail(409, "Not ready.")
-    return FileResponse(data.HOME / uid / "play.mp4", media_type="video/mp4")
+    path = data.HOME / uid / "play.mp4"
+    if not path.is_file():
+        fail(404, "The video file is missing.")
+    return FileResponse(path, media_type="video/mp4")
 
 
 @app.delete("/api/lesson/{uid}")
@@ -545,6 +592,7 @@ def retry(uid: str, owner=_AUTH):
     with db(True) as c:
         if lesson(c, uid, owner)["state"] != "failed":
             fail(409, "Only failed lessons can be retried.")
+        check_queue(c, owner)
         c.execute(
             "update lessons set state='queued',stage='Queued',progress=0,attempt=0 where id=?",
             (uid,),
@@ -593,7 +641,10 @@ def respond(uid: str, b: Batch, owner=_AUTH):
     ):
         fail(422, "Add a question in Class settings before importing answers.")
     allowed = {term["term"] for term in original["report"]["terms"]}
-    if any(set(r.understood) - allowed for r in b.items):
+    if any(
+        set(r.understood) - allowed or (r.term and r.term not in allowed)
+        for r in b.items
+    ):
         fail(
             422,
             "This response refers to different lesson vocabulary. Use a new check-in form.",
@@ -604,16 +655,19 @@ def respond(uid: str, b: Batch, owner=_AUTH):
     except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
         logger.warning("sentiment_unavailable")
         tones = iter(["Uncertain"] * len(texts))
-    with db(True) as c:
+    with live.lock, db(True) as c:
         if lesson(c, uid, owner)["rev"] != b.rev:
             fail(409, "Refresh and import the responses again.")
+        inserted = 0
         for item in b.items:
             row = {**item.model_dump(), "tone": next(tones) if item.text else ""}
-            c.execute(
+            inserted += c.execute(
                 "insert or ignore into replies values(?,?,?)",
                 (uid, item.id, json.dumps(row)),
-            )
+            ).rowcount
         c.execute("update lessons set rev=rev+1 where id=?", (uid,))
+        if live.current and live.current.uid == uid:
+            live.current.sent += inserted
     return detail(uid, owner)
 
 
@@ -665,7 +719,7 @@ def room_status(owner=_AUTH):
 def open_room(uid: str, request: Request, body: StartRoom, owner=_AUTH):
     return live.start(
         owner,
-        digest(request.cookies.get("cadence", "")),
+        digest(token(request)),
         uid,
         body.address,
         body.rev,
