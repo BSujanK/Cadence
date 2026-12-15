@@ -18,6 +18,8 @@ source = re.sub(
     lambda m: (HERE / m.group(1)).read_text(encoding="utf8").replace('"""', '\\"\\"\\"'),
     source,
 )
+
+
 def function(m):
     import ast
 
@@ -27,7 +29,14 @@ def function(m):
     return ast.get_source_segment(text, node)
 
 
-source = re.sub(r"__FUNC:([\w./-]+):(\w+)__", function, source)
+# A template declares "def name(...):  # __FUNC:path:name__" with a stub body; the whole stub is
+# replaced by that function's source, so templates stay valid Python.
+source = re.sub(
+    r"^def \w+\(.*\):  # __FUNC:([\w./-]+):(\w+)__\n(?:    .*\n)+",
+    lambda m: function(m) + "\n",
+    source,
+    flags=re.MULTILINE,
+)
 out = HERE.parents[1] / "work" / "kaggle" / slug
 out.mkdir(parents=True, exist_ok=True)
 (out / "main.py").write_text(source, encoding="utf8")

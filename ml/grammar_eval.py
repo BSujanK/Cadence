@@ -18,6 +18,7 @@ import json
 import re
 import sys
 import time
+from pathlib import Path
 
 from service import explain, language
 
@@ -92,12 +93,12 @@ def score(items, rows=None):
 
 
 if __name__ == "__main__":
-    rows = json.load(open(sys.argv[1], encoding="utf8"))
+    rows = json.loads(Path(sys.argv[1]).read_text(encoding="utf8"))
     items = pairs(rows)
     report = {"half_b": None}
     if "--fresh" in sys.argv:
         i = sys.argv.index("--fresh")
-        seen = {r["text"] for r in json.load(open(sys.argv[i + 1], encoding="utf8"))}
+        seen = {r["text"] for r in json.loads(Path(sys.argv[i + 1]).read_text(encoding="utf8"))}
         start, end = map(int, sys.argv[i + 2].split(":"))
         fresh = [x for x in items if x[1] not in seen][start:end]
         report["rows"] = []
@@ -115,4 +116,4 @@ if __name__ == "__main__":
         report["half_b"] = score([x for x in items if x[0] == 1], report["rows"])
         report["edit_threshold"] = getattr(language, "EDIT", None)
         print(report["half_b"], flush=True)
-    json.dump(report, open(sys.argv[2], "w"), indent=1)
+    Path(sys.argv[2]).write_text(json.dumps(report, indent=1))

@@ -20,11 +20,11 @@ from service.text import ROOT
 TALKS = ["RobertGupta", "GaryFlake", "EricMead_2009P_EricMead", "DanBarber"]
 FILLERS = {"uh", "um", "hum", "ah", "er", "mm", "hmm"}
 CONFIGS = {
-    "turbo-beam5-t4": dict(model="turbo", beam_size=5, threads=4),
-    "turbo-beam1-t4": dict(model="turbo", beam_size=1, threads=4),
-    "turbo-beam5-t8": dict(model="turbo", beam_size=5, threads=8),
-    "turbo-batched8-t8": dict(model="turbo", beam_size=1, threads=8, batch=8),
-    "small-beam5-t4": dict(model="asr", beam_size=5, threads=4),
+    "turbo-beam5-t4": {"model": "turbo", "beam_size": 5, "threads": 4},
+    "turbo-beam1-t4": {"model": "turbo", "beam_size": 1, "threads": 4},
+    "turbo-beam5-t8": {"model": "turbo", "beam_size": 5, "threads": 8},
+    "turbo-batched8-t8": {"model": "turbo", "beam_size": 1, "threads": 8, "batch": 8},
+    "small-beam5-t4": {"model": "asr", "beam_size": 5, "threads": 4},
 }
 
 
@@ -64,14 +64,14 @@ def main():
             if (name, talk) in done:
                 continue
             audio = decode_audio(str(bench / f"{talk}.wav"))
-            kw = dict(
-                language="en",
-                beam_size=cfg["beam_size"],
-                word_timestamps=True,
-                vad_filter=True,
-                condition_on_previous_text=False,
-                temperature=0.0,
-            )
+            kw = {
+                "language": "en",
+                "beam_size": cfg["beam_size"],
+                "word_timestamps": True,
+                "vad_filter": True,
+                "condition_on_previous_text": False,
+                "temperature": 0.0,
+            }
             if cfg.get("batch"):
                 kw["batch_size"] = cfg["batch"]
             else:

@@ -20,13 +20,13 @@ import sys
 
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "onnxruntime", "onnx"], check=True)
 
-import json  # noqa: E402
+import json
 import random
 import re
 import time
 from difflib import SequenceMatcher
+from pathlib import Path
 
-import numpy as np
 import torch
 from transformers import (
     AutoModelForSeq2SeqLM,
@@ -37,11 +37,12 @@ from transformers import (
 random.seed(11)
 torch.manual_seed(11)
 OUT = "/kaggle/working/grammar/"
-import os  # noqa: E402
+import os
 
 os.makedirs(OUT, exist_ok=True)
 WORD = re.compile(r"[\w’'-]+")
-__FUNC:../../service/explain.py:grammar_edit__
+def grammar_edit(original, proposed):  # __FUNC:../../service/explain.py:grammar_edit__
+    raise NotImplementedError
 
 CLOSED = ["am", "is", "are", "was", "were", "has", "have", "do", "does", "a", "an",
           "this", "these", "that", "those"]
@@ -83,11 +84,11 @@ def corrupt(text):
     return text[: m.start()] + new + text[m.end():], (n, restore) if restore else None
 
 
-import hashlib  # noqa: E402
-import io  # noqa: E402
+import hashlib
+import io
 
-import pandas as pd  # noqa: E402
-import requests  # noqa: E402
+import pandas as pd
+import requests
 
 DEV = "cuda" if torch.cuda.is_available() else "cpu"
 torch.set_num_threads(os.cpu_count() or 4)
@@ -140,7 +141,7 @@ def word_labels(r):
     if grammar_edit(r["text"], r["proposed"]) is None:
         return labels
     new = [m.group().lower() for m in WORD.finditer(r["proposed"])]
-    op = [e for e in SequenceMatcher(None, words, new, autojunk=False).get_opcodes() if e[0] != "equal"][0]
+    op = next(e for e in SequenceMatcher(None, words, new, autojunk=False).get_opcodes() if e[0] != "equal")
     lab = edit_label(words[op[1]], new[op[3]])
     if lab:
         labels[op[1]] = lab
@@ -160,10 +161,9 @@ for r in rows:
     stats[r["kind"]]["edited"] += r["teacher_edit"] is not None
 stats["labels_from_injection"] = sum(r.get("from_injection", False) for r in rows)
 print("teacher edits", stats, flush=True)
-json.dump(
-    [{k: r[k] for k in ("text", "split", "kind", "proposed", "teacher_edit")} for r in rows],
-    open(OUT + "teacher_labels.json", "w"),
-)
+Path(OUT + "teacher_labels.json").write_text(json.dumps(
+    [{k: r[k] for k in ("text", "split", "kind", "proposed", "teacher_edit")} for r in rows]
+))
 
 def train_student(name, short):
     D = OUT + short + "/"
@@ -256,7 +256,7 @@ def train_student(name, short):
             "tp": tp, "fp": fp, "fn": fn,
         }
     print(json.dumps(report["thresholds"], indent=1), flush=True)
-    json.dump(report, open(D + "report.json", "w"), indent=1)
+    Path(D + "report.json").write_text(json.dumps(report, indent=1))
 
     model.cpu().float()
     tok.save_pretrained(D + "student")
@@ -272,7 +272,7 @@ def train_student(name, short):
         opset_version=17,
         dynamo=False,
     )
-    from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: E402
+    from onnxruntime.quantization import QuantType, quantize_dynamic
 
     quantize_dynamic(D + "tagger.onnx", D + "tagger_quantized.onnx", weight_type=QuantType.QInt8, per_channel=True, reduce_range=True)
     os.remove(D + "tagger.onnx")

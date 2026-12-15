@@ -29,7 +29,7 @@ if len(sys.argv) > 3:
     )
     language.entailment = lambda: loaded
 
-pairs = json.load(open(sys.argv[1], encoding="utf8"))["pairs"]
+pairs = json.loads(Path(sys.argv[1]).read_text(encoding="utf8"))["pairs"]
 rows = []
 for premise, hypothesis, gold in pairs:
     label, p = language.compare(premise, hypothesis)
@@ -48,5 +48,5 @@ for t in THRESHOLDS:
         "fn": sum(not f and r["gold"] == "contradiction" for f, r in zip(flag, rows)),
     }
 report["rows"] = rows
-json.dump(report, open(sys.argv[2], "w"), indent=1)
+Path(sys.argv[2]).write_text(json.dumps(report, indent=1))
 print(json.dumps({k: v for k, v in report.items() if k != "rows"}))

@@ -2,6 +2,7 @@
 
 import json
 import time
+from pathlib import Path
 
 import torch
 from transformers import (
@@ -108,4 +109,4 @@ for kind, name in [
     except Exception as e:  # noqa: BLE001
         report[name] = {"error": repr(e)}
     print(name, json.dumps({k: v for k, v in report[name].items() if k != "rows"}), flush=True)
-json.dump(report, open("/kaggle/working/probe.json", "w"), indent=1)
+Path("/kaggle/working/probe.json").write_text(json.dumps(report, indent=1))

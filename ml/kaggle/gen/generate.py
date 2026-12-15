@@ -10,6 +10,7 @@ import json
 import random
 import re
 import time
+from pathlib import Path
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -61,7 +62,7 @@ def batched(items, size):
 
 
 def parse_json(text):
-    m = re.search(r"\{.*\}|\[.*\]", text, re.S)
+    m = re.search(r"\{.*\}|\[.*\]", text, re.DOTALL)
     try:
         return json.loads(m.group()) if m else None
     except json.JSONDecodeError:
@@ -83,7 +84,7 @@ for group in batched(SUBJECTS, 10):
     for s, r in zip(group, replies):
         items = parse_json(r) or []
         concepts[s] = [c for c in items if isinstance(c, str) and 2 < len(c) < 40][:PER_SUBJECT]
-json.dump(concepts, open(OUT + "concepts.json", "w"), indent=1)
+Path(OUT + "concepts.json").write_text(json.dumps(concepts, indent=1))
 print("concepts", sum(map(len, concepts.values())), round(time.time() - t0), flush=True)
 
 NLI_PROMPT = """You help build a test of whether a sentence agrees with a glossary definition.
@@ -147,7 +148,7 @@ for group in batched(pairs, 16):
         prob = model(**enc).logits[:, -1, ids].float().softmax(-1).tolist()
     for x, p in zip(group, prob):
         x["qwen"] = dict(zip(["contradiction", "entailment", "neutral"], p))
-json.dump(pairs, open(OUT + "nli.json", "w"), indent=1)
+Path(OUT + "nli.json").write_text(json.dumps(pairs, indent=1))
 print("judged", round(time.time() - t0), flush=True)
 
 SENT_PROMPT = (
@@ -163,5 +164,5 @@ for group in batched(jobs, 16):
             line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()
             if 4 <= len(line.split()) <= 45:
                 sentences.append({"subject": s, "concept": c, "text": line})
-    json.dump(sentences, open(OUT + "sentences.json", "w"))
+    Path(OUT + "sentences.json").write_text(json.dumps(sentences))
 print("sentences", len(sentences), round(time.time() - t0), flush=True)

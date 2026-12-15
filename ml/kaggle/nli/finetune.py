@@ -17,14 +17,15 @@ import random
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "onnxruntime", "onnx"], check=True)
 
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
-import requests  # noqa: E402
-import torch  # noqa: E402
-from transformers import AutoModelForSequenceClassification, AutoTokenizer  # noqa: E402
+import numpy as np
+import pandas as pd
+import requests
+import torch
+from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 random.seed(5)
 torch.manual_seed(5)
@@ -132,7 +133,7 @@ for epoch in range(EPOCHS):
                 best = point["wanli_test"]["accuracy"]
                 model.save_pretrained(OUT + "student")
                 tok.save_pretrained(OUT + "student")
-            json.dump(report, open(OUT + "report.json", "w"), indent=1)
+            Path(OUT + "report.json").write_text(json.dumps(report, indent=1))
 
 model = AutoModelForSequenceClassification.from_pretrained(OUT + "student").eval().cpu().float()
 DEV = "cpu"
@@ -147,10 +148,10 @@ torch.onnx.export(
     opset_version=17,
     dynamo=False,
 )
-from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: E402
+from onnxruntime.quantization import QuantType, quantize_dynamic
 
 quantize_dynamic(OUT + "model.onnx", OUT + "model_quantized.onnx", weight_type=QuantType.QInt8, per_channel=True, reduce_range=True)
-import onnxruntime as ort  # noqa: E402
+import onnxruntime as ort
 
 sess = ort.InferenceSession(OUT + "model_quantized.onnx", providers=["CPUExecutionProvider"])
 onnx_prob = []
@@ -166,5 +167,5 @@ report["onnx_int8_validation"] = score(VALID, onnx_prob)
 report["onnx_vs_torch_argmax_agreement"] = float((onnx_prob.argmax(1) == torch_prob.argmax(1)).mean())
 report["validation_rows"] = onnx_prob.round(4).tolist()
 os.remove(OUT + "model.onnx")
-json.dump(report, open(OUT + "report.json", "w"), indent=1)
+Path(OUT + "report.json").write_text(json.dumps(report, indent=1))
 print("done", json.dumps({k: v for k, v in report.items() if k not in ("checkpoints", "validation_rows")}), flush=True)

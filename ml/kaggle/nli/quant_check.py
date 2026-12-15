@@ -1,7 +1,8 @@
-"""Run locally on a Kaggle student checkpoint: export fp32 ONNX, try three int8 schemes, compare to torch on validation.json.
+"""Run locally on a Kaggle student checkpoint: export fp32 ONNX, try three int8 schemes, compare to torch on validation.json."""
 import json
 import os
 import sys
+from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
@@ -13,7 +14,7 @@ src, out, valid = sys.argv[1], sys.argv[2], sys.argv[3]
 os.makedirs(out, exist_ok=True)
 tok = AutoTokenizer.from_pretrained(src)
 model = AutoModelForSequenceClassification.from_pretrained(src).eval()
-pairs = json.load(open(valid))["pairs"]
+pairs = json.loads(Path(valid).read_text(encoding="utf8"))["pairs"]
 d = tok("A premise.", "A hypothesis.", return_tensors="pt")
 torch.onnx.export(model, (d["input_ids"], d["attention_mask"]), out + "/model.onnx",
                   input_names=["input_ids", "attention_mask"], output_names=["logits"],
