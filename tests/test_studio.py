@@ -412,6 +412,23 @@ def test_upload_space_is_checked_before_the_body_is_spooled(client, monkeypatch)
     assert upload(client, b"not a media file", "space-plenty").status_code == 415
 
 
+def test_upload_space_endpoint_applies_the_same_rule(client, monkeypatch):
+    assert client.get("/api/upload/space?size=10").status_code == 401
+    register(client)
+    need = 2 * 1000 + 4 * 1024**3
+    monkeypatch.setattr(main, "free_bytes", lambda p: need)
+    assert client.get("/api/upload/space?size=1000").json() == {
+        "ok": True,
+        "detail": None,
+    }
+    monkeypatch.setattr(main, "free_bytes", lambda p: need - 1)
+    assert client.get("/api/upload/space?size=1000").json() == {
+        "ok": False,
+        "detail": main.NO_SPACE,
+    }
+    assert client.get("/api/upload/space?size=-1").status_code == 422
+
+
 def test_import_rejects_a_term_outside_the_lesson(client):
     uid = insert(client)
     row = {"id": "fixture1", "clarity": 5, "feeling": "Interested", "term": "made up"}

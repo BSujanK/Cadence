@@ -80,6 +80,13 @@ def free_bytes(path):
     return shutil.disk_usage(path).free
 
 
+def enough_space(size):
+    return all(
+        free_bytes(folder) >= 2 * size + 4 * 1024**3
+        for folder in (tempfile.gettempdir(), data.HOME)
+    )
+
+
 def cookie(request):
     return "cadence-" + str(request.scope["server"][1])
 
@@ -156,10 +163,7 @@ async def boundaries(request, call_next):
             or request.headers.get("sec-fetch-site") == "cross-site"
         ):
             return JSONResponse({"detail": "Open Cadence directly."}, 403)
-        if request.url.path == "/api/upload" and any(
-            free_bytes(folder) < 2 * int(length) + 4 * 1024**3
-            for folder in (tempfile.gettempdir(), data.HOME)
-        ):
+        if request.url.path == "/api/upload" and not enough_space(int(length)):
             return JSONResponse({"detail": NO_SPACE}, 507)
     res = await call_next(request)
     res.headers.update(
@@ -361,6 +365,12 @@ def check_queue(c, owner):
 
 _AUTH = Depends(auth)
 _RECORDING = File()
+
+
+@app.get("/api/upload/space")
+def upload_space(size: Annotated[int, Query(ge=0, le=CAP)], owner=_AUTH):
+    ok = enough_space(size)
+    return {"ok": ok, "detail": None if ok else NO_SPACE}
 
 
 @app.post("/api/upload", status_code=202)
