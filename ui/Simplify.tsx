@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Download,
@@ -71,6 +71,13 @@ function detail(e: Evidence) {
     .filter(Boolean)
     .join(" ");
 }
+function reference(x: Suggestion) {
+  if (!x.reasons.Accuracy) return x.source ?? "";
+  const source = (x.source ?? "the reference")
+    .replace(/^Your/, "your")
+    .replace(/^Subject/, "the subject");
+  return "Compare with " + source;
+}
 const tips: Record<Category, string> = {
   All: "Choose a time to hear the original. Try saying the new version aloud.",
   Words:
@@ -102,12 +109,18 @@ export function Simplify({
   const [tryAgain, retry] = useState(0);
   const demo = lesson.id === "example";
   const [loading, wait] = useState(true);
+  const loaded = useRef("");
   useEffect(() => {
     let stop = false;
+    const key = lesson.id + ":" + tryAgain;
+    const reset = loaded.current !== key;
     async function read() {
-      wait(true);
-      set(empty);
       fail(false);
+      if (reset) {
+        wait(true);
+        set(empty);
+      }
+      const items: Suggestion[] = [];
       let cursor = 0;
       try {
         do {
@@ -120,11 +133,19 @@ export function Simplify({
               cursor,
           );
           if (stop) return;
-          set((prev) => ({ ...batch, items: prev.items.concat(batch.items) }));
+          items.push(...batch.items);
+          set((prev) => ({
+            ...batch,
+            items: reset ? prev.items.concat(batch.items) : prev.items,
+          }));
           if (batch.next >= batch.total) break;
           if (batch.next <= cursor) throw Error();
           cursor = batch.next;
         } while (!stop);
+        if (!stop) {
+          set((prev) => ({ ...prev, items }));
+          loaded.current = key;
+        }
       } catch {
         if (!stop) fail(true);
       } finally {
@@ -152,9 +173,8 @@ export function Simplify({
             x.text,
             ...Object.values(x.reasons),
             x.corrected ? "Possible grammar correction · " + x.corrected : "",
-            x.source ? x.source + " · " + x.reference : "",
-            x.reasons.Accuracy ? "" : "Try saying",
-            x.reasons.Accuracy ? "" : x.draft,
+            x.reference ? reference(x) + ": " + x.reference : "",
+            ...(x.draft === x.text ? [] : ["Try saying", x.draft]),
           ]
             .filter(Boolean)
             .join("\n"),
@@ -305,15 +325,20 @@ export function Simplify({
                   <div className="sourceNote">
                     <b>
                       <BookOpen />
-                      {x.source}
+                      {reference(x)}
                     </b>
                     {x.reference}
                   </div>
                 )}
-                <div className="draft">
-                  <b>{x.reasons.Accuracy ? x.source : "Try saying"}</b>
-                  <p>{x.draft}</p>
-                </div>
+                {!(
+                  x.draft === x.text &&
+                  Object.keys(x.reasons).join() === "Accuracy"
+                ) && (
+                  <div className="draft">
+                    <b>Try saying</b>
+                    <p>{x.draft}</p>
+                  </div>
+                )}
               </article>
             ))}
             {!loading && !error && !shown.length && (

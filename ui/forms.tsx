@@ -20,13 +20,16 @@ export function Modal({
   children,
   close,
   busy,
+  cancel,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   busy: boolean;
+  cancel?: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const leave = busy ? cancel : close;
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
@@ -38,12 +41,12 @@ export function Modal({
       ref={ref}
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) close();
+        leave?.();
       }}
     >
       <div className="between dialogTitle">
         <h2>{title}</h2>
-        <button type="button" title="Close" disabled={busy} onClick={close}>
+        <button type="button" title="Close" disabled={!leave} onClick={leave}>
           <X />
         </button>
       </div>
@@ -217,7 +220,10 @@ export function LessonForm({
             <b>{file?.name || "Drop a lesson here or browse"}</b>
             <small>
               {file
-                ? (file.size / 1048576).toFixed(1) + " MB · Change recording"
+                ? (file.size < 1048576
+                    ? Math.round(file.size / 1024) + " KB"
+                    : (file.size / 1048576).toFixed(1) + " MB") +
+                  " · Change recording"
                 : "MP4, WebM or MOV · 90 min · 2 GB · English"}
             </small>
             <input
@@ -480,10 +486,23 @@ export function FeedbackForm({
     </form>
   );
 }
-export function Pending() {
+export function Pending({
+  percent,
+  cancel,
+}: {
+  percent?: number | null;
+  cancel?: () => void;
+}) {
+  const sending = percent != null && percent < 100;
   return (
-    <p className="busy" role="status">
-      <LoaderCircle className="spin" /> Saving on this device…
-    </p>
+    <div className="busy" role="status">
+      <LoaderCircle className="spin" />{" "}
+      {sending ? "Uploading " + percent + "%" : "Saving on this device…"}
+      {percent != null && (
+        <button type="button" className="lineBtn" onClick={cancel}>
+          Cancel upload
+        </button>
+      )}
+    </div>
   );
 }

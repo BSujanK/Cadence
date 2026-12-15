@@ -63,6 +63,7 @@ export function Burst() {
 export const Tape = memo(
   function Tape({ terms, jump }: { terms: Term[]; jump: (n: number) => void }) {
     const rail = useRef<HTMLDivElement>(null);
+    const signature = terms.map((t) => t.term + "@" + t.t).join("|");
     useEffect(() => {
       const el = rail.current;
       if (!el || terms.length < 2) return;
@@ -159,7 +160,7 @@ export const Tape = memo(
         viewport.removeEventListener("focusin", update);
         viewport.removeEventListener("focusout", update);
       };
-    }, [terms]);
+    }, [signature]);
     if (!terms.length) return null;
     const words = terms.slice(0, 18);
     return (

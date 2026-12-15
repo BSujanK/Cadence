@@ -49,23 +49,29 @@ function options(selector, name, labels, required = false, check = false) {
   });
 }
 async function call(path, reply) {
-  const res = await fetch("/" + path, {
-    method: reply ? "POST" : "GET",
-    headers: { "X-Room": key, "Content-Type": "application/json" },
-    body: reply ? JSON.stringify(reply) : undefined,
-    credentials: "omit",
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!res.ok)
-    throw new Error(
-      {
-        410: "This check-in is closed. Ask your teacher for a new code.",
-        422: "Check your answers and try again.",
-        409: "This check-in is full. Tell your teacher.",
-        429: "Please wait a minute and try again.",
-      }[res.status] || "Please reopen the check-in.",
-    );
-  return await res.json();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch("/" + path, {
+      method: reply ? "POST" : "GET",
+      headers: { "X-Room": key, "Content-Type": "application/json" },
+      body: reply ? JSON.stringify(reply) : undefined,
+      credentials: "omit",
+      signal: controller.signal,
+    });
+    if (!res.ok)
+      throw new Error(
+        {
+          410: "This check-in is closed. Ask your teacher for a new code.",
+          422: "Check your answers and try again.",
+          409: "This check-in is full. Tell your teacher.",
+          429: "Please wait a minute and try again.",
+        }[res.status] || "Please reopen the check-in.",
+      );
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 function problem(e) {
   return e.name === "Error"
