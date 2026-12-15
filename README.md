@@ -76,7 +76,7 @@ node tests/pulse.cjs
 node tests/transcript.cjs
 ~~~
 
-The [feature guide](notes/WALKTHROUGH.md) describes the current build. The original research PDF predates automatic second listens and the explanation tools. Read [the research brief](Cadence-research.pdf), [source notes](notes/SOURCES.md) and [design decisions](notes/DECISIONS.md). The comment tone head, its evidence and its limits are described in [the model card](ml/MODEL_CARD.md). Read it before citing ml/metrics.json, which describes a rejected candidate, or ml/refit.json. Training scripts write fitted files, so use a disposable copy for reproduction. Use python -m ml.train then python -m ml.refit. Run python package_release.py after rebuilding to create a checked ZIP. Never package the state or work folders.
+The [feature guide](notes/WALKTHROUGH.md) describes the current build. The original research PDF predates automatic second listens and the explanation tools. Read [the research brief](Cadence-research.pdf), [source notes](notes/SOURCES.md) and [design decisions](notes/DECISIONS.md). The comment tone head, its evidence and its limits are described in [the model card](ml/MODEL_CARD.md). Measurements of the speech, grammar and NLI models and the trials to improve them are in [the model work note](notes/MODEL-WORK-2026-12-16.md). Read it before citing ml/metrics.json, which describes a rejected candidate, or ml/refit.json. Training scripts write fitted files, so use a disposable copy for reproduction. Use python -m ml.train then python -m ml.refit. Run python package_release.py after rebuilding to create a checked ZIP. Never package the state or work folders.
 
 ## Release boundary
 
