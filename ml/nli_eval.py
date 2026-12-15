@@ -20,8 +20,10 @@ THRESHOLDS = (0.5, 0.7, 0.8, 0.9, 0.92, 0.95)
 
 if len(sys.argv) > 3:
     folder = Path(sys.argv[4])
+    tok = Tokenizer.from_file(str(folder / "tokenizer.json"))
+    tok.no_truncation()
     loaded = (
-        Tokenizer.from_file(str(folder / "tokenizer.json")),
+        tok,
         ort.InferenceSession(sys.argv[3], providers=["CPUExecutionProvider"]),
         json.loads((folder / "config.json").read_text())["id2label"],
     )

@@ -17,6 +17,7 @@ inference = Lock()
 def load(name, files):
     path = ROOT / "weights" / name
     t = Tokenizer.from_file(str(path / "tokenizer.json"))
+    t.no_truncation()  # length limits are enforced by the callers
     o = ort.SessionOptions()
     o.intra_op_num_threads = 3
     o.log_severity_level = 3
