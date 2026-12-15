@@ -84,6 +84,7 @@ h = {
     "enabled": bool(full[1] > max(0.60, full[0]) and full[2] >= 0.8),
     "labels": ["Negative", "Positive", "Neutral"],
     "threshold": threshold,
+    "hidden": ["Neutral"],
     "weights": model.coef_.tolist(),
     "bias": model.intercept_.tolist(),
 }
