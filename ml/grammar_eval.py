@@ -8,8 +8,8 @@ the report uses half B only.
 
 Usage, from the checkout root:
   python -m ml.grammar_eval <teacher_labels.json> <out.json> [--tune]
-  python -m ml.grammar_eval <teacher_labels.json> <out.json> --fresh <seen_labels.json> <limit>
---fresh scores both halves of the sentences absent from seen_labels.json (the first <limit>), for a
+  python -m ml.grammar_eval <teacher_labels.json> <out.json> --fresh <seen_labels.json> <start:end>
+--fresh scores both halves of the sentences absent from seen_labels.json (those from start to end), for a
 look at data neither the threshold choice nor an earlier report used.
 """
 
@@ -98,7 +98,8 @@ if __name__ == "__main__":
     if "--fresh" in sys.argv:
         i = sys.argv.index("--fresh")
         seen = {r["text"] for r in json.load(open(sys.argv[i + 1], encoding="utf8"))}
-        fresh = [x for x in items if x[1] not in seen][: int(sys.argv[i + 2])]
+        start, end = map(int, sys.argv[i + 2].split(":"))
+        fresh = [x for x in items if x[1] not in seen][start:end]
         report["rows"] = []
         report["fresh"] = score(fresh, report["rows"])
         report["edit_threshold"] = getattr(language, "EDIT", None)
