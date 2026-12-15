@@ -592,6 +592,7 @@ def retry(uid: str, owner=_AUTH):
     with db(True) as c:
         if lesson(c, uid, owner)["state"] != "failed":
             fail(409, "Only failed lessons can be retried.")
+        check_queue(c, owner)
         c.execute(
             "update lessons set state='queued',stage='Queued',progress=0,attempt=0 where id=?",
             (uid,),

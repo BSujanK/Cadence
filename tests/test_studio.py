@@ -370,6 +370,25 @@ def test_upload_queue_is_capped_per_owner(client):
     assert upload(client, b"not a media file", "owner-two-upload").status_code == 415
 
 
+def test_retry_respects_the_owner_queue_cap(client):
+    uid = insert(client)
+    with data.db(True) as c:
+        owner = c.execute("select owner from lessons where id=?", (uid,)).fetchone()[0]
+        c.execute("update lessons set state='failed' where id=?", (uid,))
+        for i in range(3):
+            c.execute(
+                "insert into lessons(id,owner,request,created,state,stage,profile) values(?,?,?,?,'running','Analyzing','{}')",
+                (f"busy{i}", owner, f"busy-{i}", data.now()),
+            )
+    r = client.post("/api/lesson/" + uid + "/retry")
+    assert r.status_code == 429 and r.json()["detail"].startswith("Three of your")
+    with data.db() as c:
+        assert (
+            c.execute("select state from lessons where id=?", (uid,)).fetchone()[0]
+            == "failed"
+        )
+
+
 def test_upload_space_is_checked_before_the_body_is_spooled(client, monkeypatch):
     register(client)
     low = {tempfile.gettempdir(): 0, str(data.HOME): 10**15}
