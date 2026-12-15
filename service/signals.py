@@ -35,17 +35,26 @@ def probe(src):
     with av.open(
         str(src), format=fmt, options={"protocol_whitelist": "file"}
     ) as stream:
-        if not stream.streams.video or not stream.duration:
+        if not stream.streams.video:
             raise ValueError("Missing video or duration")
-        d = stream.duration / av.time_base
         v = stream.streams.video[0]
+        d = stream.duration / av.time_base if stream.duration else 0
+        video = float(v.duration * v.time_base) if v.duration else d
+        d = d or video
+        if not d:
+            # Browser-recorded WebM often has no duration anywhere in its headers.
+            end = 0
+            for packet in stream.demux(v):
+                if packet.pts is not None:
+                    end = max(end, packet.pts + (packet.duration or 0))
+            d = video = float(end * v.time_base)
         if not 1 <= d <= MAX or not 0 < v.width * v.height <= 9000000:
             raise ValueError("Outside size limits")
-        return fmt, float(d), bool(stream.streams.audio)
+        return fmt, float(d), bool(stream.streams.audio), float(video)
 
 
 def convert(src, dest):
-    fmt, length, _ = probe(src)
+    fmt, length, *_ = probe(src)
     tmp = dest.with_suffix(".tmp.mp4")
     subprocess.run(
         [
@@ -103,13 +112,15 @@ def convert(src, dest):
 
 
 def audio(path):
-    return np.frombuffer(
-        subprocess.check_output(
+    raw = Path(path).with_name("audio.f32")
+    try:
+        subprocess.run(
             [
                 FF,
                 "-nostdin",
                 "-loglevel",
                 "error",
+                "-y",
                 "-i",
                 str(path),
                 "-vn",
@@ -121,12 +132,14 @@ def audio(path):
                 "1",
                 "-ar",
                 "16000",
-                "-",
+                str(raw),
             ],
+            check=True,
             timeout=600,
-        ),
-        np.float32,
-    )
+        )
+        return np.fromfile(raw, np.float32)
+    finally:
+        raw.unlink(missing_ok=True)
 
 
 def pitch(samples):
@@ -447,7 +460,7 @@ def hands(path, duration, region, progress):
         finally:
             if pipe.poll() is None:
                 pipe.kill()
-    if len(frames) < duration * FPS * 0.94:
+    if len(frames) < max(1, int(duration * FPS * 0.94)):
         raise ValueError("Incomplete gesture coverage")
     events = []
     for i, (_, _, pose) in enumerate(frames):
@@ -471,7 +484,7 @@ def hands(path, duration, region, progress):
 
 def run(path, region, progress, hints=""):
     started = time.monotonic()
-    _, length, has_audio = probe(path)
+    _, length, has_audio, video = probe(path)
     result = {
         "duration": round(length, 2),
         "voice": {"track": []},
@@ -488,6 +501,11 @@ def run(path, region, progress, hints=""):
             result["alerts"].append(
                 "We couldn’t measure changes in your voice. Check whether the audio is clear."
             )
+        else:
+            if not result["voice"]["track"]:
+                result["alerts"].append(
+                    "There wasn’t enough clear speech to measure your voice, so voice suggestions are unavailable."
+                )
         try:
             result["segments"], result["speech"] = transcribe(
                 samples, length, progress, hints
@@ -495,6 +513,10 @@ def run(path, region, progress, hints=""):
             if result["speech"].get("partial"):
                 result["alerts"].append(
                     "We transcribed the lesson, but couldn’t finish the second listen."
+                )
+            if result["speech"].get("language"):
+                result["alerts"].append(
+                    "This recording may not be in English. Transcripts and suggestions assume English speech."
                 )
         except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
             result["alerts"].append(
@@ -508,18 +530,18 @@ def run(path, region, progress, hints=""):
     else:
         result["alerts"].append(
             "This video has no sound. We can only check hand movements."
+            if region != "off"
+            else "No speech was detected. This video has no sound and hand tracking is off, so there is nothing to check."
         )
     progress("Tracking hands", 55)
     if region != "off":
         try:
-            result["gestures"] = hands(path, length, region, progress)
+            result["gestures"] = hands(path, video, region, progress)
         except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
             result["alerts"].append(
                 "We couldn’t check hand movements. If this keeps happening, run Setup.cmd again."
             )
-    if not (
-        result["voice"]["track"] or result["segments"] or result["gestures"]["visible"]
-    ):
+    if not (has_audio or region == "off" or result["gestures"]["visible"]):
         raise ValueError("No usable signals")
     result["runtime"] = round(time.monotonic() - started, 1)
     return result
