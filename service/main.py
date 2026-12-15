@@ -63,13 +63,17 @@ def recent(q):
     return len(q)
 
 
-def refuse(name):
+def reserve(name, stamp):
+    for k in [k for k, q in failures.items() if not recent(q)]:
+        del failures[k]
+    attempts.append(stamp)
+    failures.setdefault(name, deque()).append(stamp)
+
+
+def release(name, stamp):
     with guard:
-        attempts.append(now())
-        for k in [k for k, q in failures.items() if not recent(q)]:
-            del failures[k]
-        failures.setdefault(name, deque()).append(now())
-    fail(401, "Check your username and password.")
+        attempts.remove(stamp)
+        failures[name].remove(stamp)
 
 
 def free_bytes(path):
@@ -283,12 +287,15 @@ def me(request: Request):
 @app.post("/api/session")
 def login(body: Login, request: Request):
     name = body.name.lower()
+    stamp = now()
     with guard:
         if (
             recent(attempts) >= FAILS_TOTAL
             or recent(failures.get(name, deque())) >= FAILS_PER_NAME
         ):
             fail(429, "Wait a minute before trying again.")
+        if not body.create:
+            reserve(name, stamp)
     with db() as c:
         r = c.execute("select * from teachers where name=?", (body.name,)).fetchone()
     if body.create:
@@ -304,11 +311,12 @@ def login(body: Login, request: Request):
         try:
             if not r:
                 ph.hash(body.password)
-                refuse(name)
+                fail(401, "Check your username and password.")
             ph.verify(r["hashed"], body.password)
             owner = r["id"]
+            release(name, stamp)
         except VerificationError:
-            refuse(name)
+            fail(401, "Check your username and password.")
     secret = secrets.token_urlsafe(32)
     with db(True) as c:
         c.execute(

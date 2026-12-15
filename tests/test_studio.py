@@ -2,6 +2,7 @@ import json
 import secrets
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -285,6 +286,16 @@ def test_login_throttle_counts_only_failures_per_name(client):
     assert signin(client, "bob", "bob" * 6) == 429
     assert signin(client, "Bob", "wrong password") == 429
     assert signin(client, "alice", "alice" * 6) == 200
+
+
+def test_parallel_wrong_logins_cannot_exceed_the_name_limit(client):
+    assert signin(client, "erin", "erin" * 6, True) == 200
+    with ThreadPoolExecutor(20) as pool:
+        codes = list(
+            pool.map(lambda _: signin(client, "erin", "wrong password"), range(20))
+        )
+    assert codes.count(401) == main.FAILS_PER_NAME
+    assert codes.count(429) == 20 - main.FAILS_PER_NAME
 
 
 def test_login_throttle_caps_failures_across_names(client, monkeypatch):
