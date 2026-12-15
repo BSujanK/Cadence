@@ -1,0 +1,78 @@
+[
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  {
+    "index": 12,
+    "t": 27.8,
+    "end": 30.48,
+    "text": "One reason is called surface tension.",
+    "uncertain": false,
+    "reasons": {
+      "Words": "Introduce “surface tension” with a familiar example."
+    },
+    "draft": "Why does a small drop of water stay round? “Surface tension” means the tendency of a liquid surface to shrink, like a stretched film.",
+    "reference": null,
+    "source": null,
+    "checked": false,
+    "corrected": null
+  },
+  null,
+  null,
+  {
+    "index": 15,
+    "t": 36.41,
+    "end": 43.91,
+    "text": "Surface tension is a property of liquids in which molecules of one substance are more attracted to each other than to molecules of another substance.",
+    "uncertain": false,
+    "reasons": {
+      "Words": "Introduce “molecules” with a familiar example."
+    },
+    "draft": "Think of a tiny drop of water. Its molecules pull on one another. That pull makes the surface tend to shrink, helping the drop stay round. We call this effect surface tension.",
+    "reference": null,
+    "source": null,
+    "checked": true,
+    "corrected": null
+  },
+  null,
+  {
+    "index": 18,
+    "t": 49.55,
+    "end": 51.37,
+    "text": "This is due to its polar property.",
+    "uncertain": false,
+    "reasons": {
+      "Words": "Introduce “polar” with a familiar example."
+    },
+    "draft": "One end of a water molecule is slightly positive. The other end is slightly negative. That’s what we mean when we say water is polar.",
+    "reference": null,
+    "source": null,
+    "checked": false,
+    "corrected": null
+  },
+  null,
+  null,
+  null,
+  null,
+  null,
+  {
+    "index": 25,
+    "t": 84.82,
+    "end": 99.97,
+    "text": "Here on the International Space Station the microgravity environment makes it easy to show how well water uses surface tension to stick together. We even rely on surface tension to help us wash our hair. Those of us that...",
+    "uncertain": true,
+    "reasons": {
+      "Words": "Introduce “microgravity” with a familiar example.",
+      "Clarity": "Several ideas arrive together. Give the class time to follow one before adding the next."
+    },
+    "draft": "Inside a spacecraft in orbit, the crew and their equipment fall together. That’s why they seem to float. “Microgravity” means a condition in which objects seem nearly weightless as they fall together. Can you show me an example?",
+    "reference": null,
+    "source": null,
+    "checked": false,
+    "corrected": null
+  }
+]

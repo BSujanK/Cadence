@@ -1,0 +1,126 @@
+/* Cadence menus */
+:root {
+  --pickerInk: #17151d;
+  --pickerCard: #fff9e9;
+  --pickerSpot: #ffcf30;
+  --pickerHover: #eee5ff;
+  --pickerBlue: #2547ec;
+  --disabledFill: #e4dfd6;
+  --disabledInk: #504b46;
+}
+select:not([multiple]) {
+  appearance: none !important;
+  cursor: pointer;
+  font: inherit;
+  border: 2px solid var(--pickerInk) !important;
+  min-height: 42px;
+  border-radius: 12px !important;
+  color: var(--pickerInk) !important;
+  background:
+    linear-gradient(
+        45deg,
+        transparent 47%,
+        var(--pickerInk) 47% 73%,
+        transparent 73%
+      )
+      right 17px center / 7px 7px no-repeat,
+    linear-gradient(
+        -45deg,
+        transparent 47%,
+        var(--pickerInk) 47% 73%,
+        transparent 73%
+      )
+      right 11px center / 7px 7px no-repeat,
+    var(--pickerCard) !important;
+  padding: 8px 36px 8px 12px !important;
+  max-width: 100%;
+  box-shadow: 2px 2px var(--pickerInk);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+select:not([multiple]):disabled {
+  cursor: not-allowed;
+  background: var(--disabledFill) !important;
+  color: var(--disabledInk) !important;
+  box-shadow: none;
+}
+select:not([multiple]):focus-visible,
+select[data-picked] {
+  outline: 3px solid var(--pickerBlue);
+  outline-offset: 2px;
+}
+select[data-picked] {
+  box-shadow: none;
+}
+.inkOptions {
+  position: fixed;
+  box-sizing: border-box;
+  inset: auto;
+  z-index: 2147483647;
+  max-width: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  border: 2px solid var(--pickerInk);
+  padding: 4px;
+  border-radius: 15px;
+  background: var(--pickerCard);
+  color: var(--pickerInk);
+  box-shadow: 4px 5px 0 var(--pickerInk);
+  scrollbar-width: thin;
+  font:
+    600 15px/1.28 var(--body, system-ui),
+    sans-serif;
+  outline: none;
+  isolation: isolate;
+}
+.inkOptions:focus-visible {
+  outline: 0;
+}
+.inkOptions [role="option"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 2px solid transparent;
+  border-radius: 9px;
+  min-height: 42px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  text-align: left;
+}
+.inkOptions [aria-selected="true"] {
+  background: var(--pickerSpot);
+}
+.inkOptions [aria-selected="true"]:after {
+  content: "";
+  width: 11px;
+  height: 6px;
+  transform: rotate(-45deg) translateY(-2px);
+  border: solid var(--pickerInk);
+  border-width: 0 0 2.5px 2.5px;
+  flex: none;
+}
+.inkOptions [aria-disabled="true"] {
+  opacity: 0.58;
+  cursor: default;
+}
+.inkOptions .highlight {
+  border-color: var(--pickerInk);
+}
+.inkOptions .highlight[aria-selected="false"] {
+  background: var(--pickerHover);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .inkOptions {
+    animation: pickerPop 0.19s cubic-bezier(0.14, 0.9, 0.25, 1.25);
+  }
+  @keyframes pickerPop {
+    from {
+      opacity: 0;
+      transform: translateY(-3px) scale(0.96);
+    }
+  }
+}

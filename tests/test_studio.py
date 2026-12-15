@@ -1,0 +1,267 @@
+import json
+import secrets
+import time
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from service import coach, data, main, signals, text
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "HOME", tmp_path)
+    main.attempts.clear()
+    with TestClient(main.app, headers={"X-Cadence": "studio"}) as c:
+        yield c
+
+
+def register(c):
+    b = {
+        "name": secrets.token_hex(5),
+        "password": secrets.token_hex(13),
+        "create": True,
+    }
+    assert c.post("/api/session", json=b).status_code == 200
+    with data.db() as conn:
+        return conn.execute(
+            "select id from teachers where name=?", (b["name"],)
+        ).fetchone()[0]
+
+
+def insert(c):
+    owner = register(c)
+    uid = secrets.token_hex(16)
+    d = main.demo()
+    (data.HOME / uid).mkdir()
+    (data.HOME / uid / "play.mp4").write_bytes(b"local test")
+    with data.db(True) as conn:
+        conn.execute(
+            "insert into lessons(id,owner,request,created,state,stage,profile,report) values(?,?,?,?,'ready','Ready',?,?)",
+            (
+                uid,
+                owner,
+                "test",
+                data.now(),
+                json.dumps(d["profile"]),
+                json.dumps(d["report"]),
+            ),
+        )
+    return uid
+
+
+def test_empty_delete_removes_media_and_report(client):
+    uid = insert(client)
+    req = client.build_request("DELETE", "/api/lesson/" + uid)
+    req.headers.pop("content-length", None)
+    assert client.send(req).status_code == 200
+    assert client.get("/api/video/" + uid).status_code == 404
+    for _ in range(30):
+        if not (data.HOME / uid).exists():
+            break
+        time.sleep(0.1)
+    assert not (data.HOME / uid).exists()
+
+
+def test_owner_boundaries(client):
+    uid = insert(client)
+    register(client)
+    assert not client.get("/api/lessons").json()["items"]
+    for path in ["/api/lesson/", "/api/video/"]:
+        assert client.get(path + uid).status_code == 404
+    assert client.delete("/api/lesson/" + uid).status_code == 404
+    assert client.delete("/api/session").status_code == 200
+    assert client.get("/api/lessons").status_code == 401
+
+
+def test_checkin_duplicate_and_revision(client):
+    uid = insert(client)
+    row = {
+        "id": "fixture1",
+        "term": "surface tension",
+        "phrase": "skin",
+        "clarity": 5,
+        "feeling": "Interested",
+        "answer": 1,
+    }
+    url = "/api/lesson/" + uid
+    resp = client.post(url + "/responses", json={"rev": 1, "items": [row, row]})
+    assert len(resp.json()["replies"]) == 1
+    progress = client.get("/api/lessons").json()["items"][0]
+    assert (progress["clear"], progress["correct"], progress["attempts"]) == (1, 0, 1)
+    assert "skin" in resp.json()["report"]["terms"][1]["script"] or any(
+        "skin" in t["script"] for t in resp.json()["report"]["terms"]
+    )
+    assert (
+        client.post(url + "/responses", json={"rev": 1, "items": [row]}).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            url + "/responses", json={"rev": 2, "items": [dict(row, clarity=0)]}
+        ).status_code
+        == 422
+    )
+    profile = resp.json()["profile"]
+    profile["correct"] = 2
+    assert client.patch(url, json={"profile": profile, "rev": 2}).status_code == 409
+
+
+def test_transcript_read_only_and_settings_invalidate_suggestions(client, monkeypatch):
+    uid = insert(client)
+    url = "/api/lesson/" + uid
+    d = client.get(url).json()
+    body = {"profile": d["profile"], "rev": 1}
+    assert (
+        client.patch(url, json=dict(body, lines={"0": "Rewritten"})).status_code == 422
+    )
+    calls = []
+
+    def suggest(row, report, profile):
+        calls.append(row["index"])
+        return {"draft": "Try this."}
+
+    monkeypatch.setattr(main.explain, "analyze", suggest)
+    path = url + "/simplify?rev=1"
+    assert client.get(path + "&start=-1").status_code == 422
+    first = client.get(path).json()
+    assert len(first["items"]) == first["next"] == len(calls) == 4
+    second = client.get(path).json()
+    assert len(calls) == 8 and second["next"] == 8
+    assert second["items"][:4] == first["items"]
+    d["profile"]["familiar"] = "microgravity"
+    updated = client.patch(url, json=body).json()
+    assert next(t for t in updated["report"]["terms"] if t["term"] == "microgravity")[
+        "known"
+    ]
+    assert updated["report"]["segments"] == d["report"]["segments"]
+    assert client.patch(url, json=body).status_code == 409
+    assert client.get(path).status_code == 409
+    assert client.get(url + "/simplify?rev=2").json()["next"] == 4
+    assert len(calls) == 12
+    register(client)
+    assert client.get(url + "/simplify?rev=2").status_code == 404
+
+
+def test_example_suggestions_match_transcript(client):
+    result = client.get("/api/lesson/example/simplify?rev=1").json()
+    assert (
+        result["next"]
+        == result["total"]
+        == len(main.explain.units(main.demo()["report"]))
+    )
+    tested = [e for e in result["evidence"] if e["linked"]]
+    assert len(tested) == 1
+    assert tested[0]["correct"] == 9 and tested[0]["answered"] == 12
+    demo = main.explain.units(main.demo()["report"])
+    for item in result["items"]:
+        assert any(item["text"] == r["text"] and item["t"] == r["t"] for r in demo)
+        assert item["draft"] != item["text"]
+        if "molecules" in item["text"]:
+            assert "surface tension" in item["draft"]
+
+
+def test_invalid_input_and_cookie(client):
+    register(client)
+    assert client.get("/health").status_code == 200
+    assert (
+        client.get("/api/session", headers={"Host": "other.invalid"}).status_code == 400
+    )
+    assert (
+        client.delete(
+            "/api/session", headers={"sec-fetch-site": "cross-site"}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/upload",
+            headers={"Idempotency-Key": "testbadrecording"},
+            files={"recording": ("bad.mp4", b"not a media file")},
+            data={"profile": json.dumps(main.demo()["profile"]), "consent": "yes"},
+        ).status_code
+        == 415
+    )
+
+
+def test_interrupted_requeued_and_idempotency(client):
+    uid = insert(client)
+    with data.db(True) as c:
+        c.execute(
+            "update lessons set state='running',attempt=1, request='repeat-upload' where id=?",
+            (uid,),
+        )
+    data.init()
+    with data.db() as c:
+        assert c.execute(
+            "select state,stage from lessons where id=?", (uid,)
+        ).fetchone()[1] in ("Interrupted", "Starting")
+    r = client.post(
+        "/api/upload",
+        headers={"Idempotency-Key": "repeat-upload"},
+        files={"recording": ("clip.mp4", b"original duplicate")},
+        data={"profile": json.dumps(main.demo()["profile"]), "consent": "yes"},
+    )
+    assert r.json()["id"] == uid
+
+
+def test_preference_orders_related_cards(client):
+    uid = insert(client)
+    url = "/api/lesson/" + uid
+    card = client.get(url).json()["cards"][0]
+    rated = client.put(url + "/vote", json={"item": card["id"], "value": 1}).json()
+    assert rated["cards"][0]["rank"] > card["rank"]
+    assert rated["votes"][card["id"]] == 1
+
+
+def test_pure_tone_and_silence():
+    tone = np.sin(np.arange(32000) * 2 * np.pi * 195 / 16000)
+    p = signals.pitch(tone)
+    assert abs(p["median"] - 195) < 2 and p["span"] < 0.2
+    assert not signals.pitch(np.zeros(24000))["track"]
+
+
+def test_no_evidence_no_claims():
+    d = coach.enrich(
+        {
+            "segments": [],
+            "voice": {"track": []},
+            "gestures": {"visible": [], "motion": [], "events": []},
+            "duration": 4,
+        },
+        main.demo()["profile"],
+    )
+    assert d["visibility"] is None
+    assert coach.plan(d, {}, [], {}) == []
+
+
+def test_model_parity_and_abstention():
+    texts = ["", "I enjoyed the examples and the lesson was clear.", "Great"]
+    assert text.sentiment(texts) == [
+        "Uncertain",
+        text.sentiment([texts[1]])[0],
+        "Uncertain",
+    ]
+    assert np.isfinite(text.features(texts)).all()
+
+
+def test_material_retrieval():
+    d = main.demo()
+    r = coach.enrich(
+        json.loads(json.dumps(d["report"])),
+        dict(
+            d["profile"],
+            notes="Surface tension describes a liquid interface.\nEconomics includes inflation and demand.",
+        ),
+    )
+    assert next(t for t in r["terms"] if t["term"] == "surface tension")[
+        "note"
+    ].startswith("Surface tension")
+
+
+def test_only_known_container(tmp_path):
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"not a valid file")
+    with pytest.raises(ValueError):
+        signals.probe(bad)

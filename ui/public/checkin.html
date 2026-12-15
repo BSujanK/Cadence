@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Class check-in · Cadence</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="description"
+      content="Tell your teacher which parts of the lesson made sense and where you need another example."
+    />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="stylesheet" href="checkin.css" />
+    <link rel="icon" href="mark.svg" />
+    <link rel="stylesheet" href="picker.css" />
+    <script defer src="picker.js"></script>
+    <script defer src="checkin.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <strong><img src="mark.svg" alt="" />Cadence</strong
+        ><span>Class check-in</span>
+      </header>
+      <div id="message" role="status">Opening the check-in…</div>
+      <form hidden>
+        <h1></h1>
+        <p>
+          Your teacher will see your answers. Leave out names and personal
+          details.
+        </p>
+        <fieldset>
+          <legend>How clear was the lesson?</legend>
+          <div class="scale"></div>
+          <div class="ends"><span>Lost</span><span>Very clear</span></div>
+        </fieldset>
+        <fieldset>
+          <legend>How did you feel?</legend>
+          <div class="moods"></div>
+        </fieldset>
+        <fieldset id="quiz" hidden>
+          <legend></legend>
+          <div class="answers"></div>
+        </fieldset>
+        <details>
+          <summary>Tell your teacher more <small>Optional</small></summary>
+          <fieldset id="terms">
+            <legend>Which words could you explain to a friend?</legend>
+            <div class="chips"></div>
+            <label
+              >Which word should we go over again?<select name="term">
+                <option value="">No particular word</option>
+              </select></label
+            >
+            <label
+              >How would you explain it?<input
+                name="phrase"
+                maxlength="180"
+                placeholder="In your own words"
+            /></label>
+          </fieldset>
+          <label
+            >What helped or felt confusing?<textarea
+              name="text"
+              rows="3"
+              maxlength="500"
+              placeholder="One example is enough"
+            ></textarea>
+          </label>
+        </details>
+        <p class="error" role="alert"></p>
+        <button>Send feedback</button>
+      </form>
+      <section hidden>
+        <div aria-hidden="true">✓</div>
+        <h1>Thanks for sharing.</h1>
+        <p>Your teacher has received your feedback. You can close this page.</p>
+      </section>
+      <noscript>Please enable JavaScript to share feedback.</noscript>
+    </main>
+  </body>
+</html>

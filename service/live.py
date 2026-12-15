@@ -1,0 +1,360 @@
+"""Single, temporary classroom listener. No studio routes on this interface."""
+
+import asyncio
+import hmac
+import ipaddress
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import ValidationError
+
+from .data import db, now
+from .text import ROOT, sentiment
+
+lock = threading.RLock()
+TTL = 1800
+LIMIT = 500
+PUBLIC = ROOT / "ui/dist"
+NETWORKS = [
+    ipaddress.IPv4Network(s) for s in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+]
+
+
+def private_ip(value):
+    try:
+        return any(ipaddress.IPv4Address(value) in n for n in NETWORKS)
+    except ValueError:
+        return False
+
+
+def interfaces():
+    """Prefer active Wi-Fi to virtual adapters. Only query local interface metadata."""
+    names = {}
+    if sys.platform == "win32":
+        shell = os.path.join(
+            os.environ["SystemRoot"],
+            "System32",
+            "WindowsPowerShell",
+            "v1.0",
+            "powershell.exe",
+        )
+        script = """[Console]::OutputEncoding=[Text.Encoding]::UTF8
+        foreach($adapter in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()){
+          if($adapter.OperationalStatus -ne 'Up'){continue}
+          foreach($a in $adapter.GetIPProperties().UnicastAddresses){
+            if($a.Address.AddressFamily -eq 'InterNetwork'){
+              [Console]::WriteLine($a.Address.ToString()+'|'+$adapter.NetworkInterfaceType.ToString()+'|'+$adapter.Name)
+            }
+          }
+        }"""
+        try:
+            result = subprocess.run(
+                [shell, "-NoProfile", "-NonInteractive", "-Command", script],
+                capture_output=True,
+                encoding="utf8",
+                errors="replace",
+                timeout=5,
+                check=True,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            for line in result.stdout.splitlines():
+                fields = line.split("|", 2)
+                if len(fields) == 3 and private_ip(fields[0]):
+                    ip, kind, label = fields
+                    names[ip] = (0 if kind == "Wireless80211" else 1, label)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if not names:
+        try:
+            for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
+                if private_ip(ip):
+                    names[ip] = (1, "")
+        except OSError:
+            pass
+    return {ip: names[ip][1] for ip in sorted(names, key=lambda x: names[x][0])}
+
+
+def addresses():
+    return list(interfaces())
+
+
+@dataclass
+class Room:
+    uid: str
+    owner: str
+    login: str
+    host: str
+    info: dict
+    expires: int
+    server: uvicorn.Server
+    key: str = field(default_factory=lambda: secrets.token_urlsafe(32))
+    sent: int = 0
+    attempts: deque = field(default_factory=deque)
+
+
+current: Room | None = None
+
+
+def stop(room):
+    global current
+    if room and current is room:
+        current = None
+        room.server.should_exit = True
+
+
+def close(*, login=None, uid=None):
+    with lock:
+        room = current
+        if room and (not login or room.login == login) and (not uid or room.uid == uid):
+            stop(room)
+
+
+def valid(room, c):
+    return (
+        room is current
+        and room.expires > now()
+        and c.execute(
+            """select 1 from lessons l join sessions s on s.owner=l.owner
+        where l.id=? and l.owner=? and l.state='ready' and s.digest=? and s.expires>?""",
+            (room.uid, room.owner, room.login, now()),
+        ).fetchone()
+    )
+
+
+def check(room, c):
+    if not valid(room, c):
+        stop(room)
+        raise HTTPException(410, "This check-in has ended.")
+
+
+def status(owner):
+    with lock, db() as c:
+        room = current
+        if room and not valid(room, c):
+            stop(room)
+            room = None
+        if not room:
+            return {"active": False}
+        if room.owner != owner:
+            return {"active": False, "busy": True}
+        rev = c.execute("select rev from lessons where id=?", (room.uid,)).fetchone()[0]
+        return {
+            "active": True,
+            "uid": room.uid,
+            "rev": rev,
+            "sent": room.sent,
+            "expires": room.expires,
+            "title": room.info["title"],
+            "url": "http://" + room.host + "/#" + room.key,
+        }
+
+
+def student_app(room, schema):
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def guard(req, call_next):
+        if req.headers.get("host") != room.host:
+            return JSONResponse({}, 400)
+        origin = req.headers.get("origin")
+        if origin and origin != "http://" + room.host:
+            return JSONResponse({}, 403)
+        if req.url.path in ("/question", "/submit"):
+            if not hmac.compare_digest(
+                req.headers.get("x-room", "").encode(), room.key.encode()
+            ):
+                return JSONResponse({}, 410)
+            size = req.headers.get("content-length", "0")
+            if (
+                "transfer-encoding" in req.headers
+                or len(size) > 6
+                or not size.isdecimal()
+                or int(size) > 32768
+            ):
+                return JSONResponse({}, 413)
+        res = await call_next(req)
+        res.headers.update(
+            {
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+                "Cross-Origin-Resource-Policy": "same-origin",
+                "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; object-src 'none'; form-action 'none'; base-uri 'none'",
+            }
+        )
+        return res
+
+    @app.get("/")
+    def index():
+        return FileResponse(PUBLIC / "checkin.html")
+
+    @app.get("/question")
+    def get_form():
+        with lock, db() as c:
+            check(room, c)
+            return room.info
+
+    @app.post("/submit")
+    async def submit(req: Request):
+        if req.headers.get("content-type", "").split(";")[0] != "application/json":
+            raise HTTPException(415)
+        try:
+            reply = schema.model_validate_json(await req.body())
+        except ValidationError:
+            raise HTTPException(422, "Check your answers.") from None
+        allowed = room.info["terms"]
+        if (
+            len(reply.id) != 32
+            or (reply.term and reply.term not in allowed)
+            or set(reply.understood).difference(allowed)
+            or (reply.answer is not None and not room.info["question"])
+        ):
+            raise HTTPException(422, "Check your answers.")
+        return await asyncio.to_thread(save, room, reply)
+
+    @app.get("/{asset}")
+    def files(asset: str):
+        if asset not in (
+            "checkin.css",
+            "checkin.js",
+            "mark.svg",
+            "ribbon.svg",
+            "picker.css",
+            "picker.js",
+            "shoulders.woff2",
+            "funnel.woff2",
+        ):
+            raise HTTPException(404)
+        return FileResponse(PUBLIC / asset)
+
+    return app
+
+
+def save(room, reply):
+    rid = "live-" + reply.id
+    sql = "select 1 from replies where lesson=? and id=?"
+    with lock, db() as c:
+        check(room, c)
+        if c.execute(sql, (room.uid, rid)).fetchone():
+            return {"ok": True}
+        while room.attempts and room.attempts[0] < now() - 60:
+            room.attempts.popleft()
+        if len(room.attempts) >= 150:
+            raise HTTPException(429, "Try again shortly.")
+        if room.sent >= LIMIT:
+            raise HTTPException(409, "This check-in is full.")
+        room.attempts.append(now())
+    tone = ""
+    if reply.text:
+        try:
+            tone = sentiment([reply.text])[0]
+        except Exception:  # noqa: BLE001 - preserve feedback when optional inference fails
+            tone = "Uncertain"
+    record = {**reply.model_dump(), "id": rid, "tone": tone}
+    with lock:
+        with db(True) as c:
+            check(room, c)
+            if c.execute(sql, (room.uid, rid)).fetchone():
+                return {"ok": True}
+            if room.sent >= LIMIT:
+                raise HTTPException(409, "This check-in is full.")
+            c.execute(
+                "insert into replies values(?,?,?)", (room.uid, rid, json.dumps(record))
+            )
+            c.execute("update lessons set rev=rev+1 where id=?", (room.uid,))
+        room.sent += 1
+    return {"ok": True}
+
+
+class StudentServer(uvicorn.Server):
+    async def on_tick(self, counter):
+        if counter % 20 == 0:
+            with lock, db() as c:
+                if not valid(self.room, c):
+                    stop(self.room)
+                    return True
+        return await super().on_tick(counter)
+
+
+def serve(room, sock):
+    try:
+        room.server.run(sockets=[sock])
+    finally:
+        sock.close()
+        with lock:
+            stop(room)
+
+
+def start(owner, login, uid, ip, rev, schema):
+    global current
+    if ip not in addresses():
+        raise HTTPException(422, "Choose a local network address.")
+    with lock:
+        if current:
+            if current.uid == uid and current.owner == owner:
+                return status(owner)
+            raise HTTPException(409, "Close the other check-in on this computer first.")
+        with db() as c:
+            row = c.execute(
+                """select l.*,s.expires from lessons l join sessions s on l.owner=s.owner
+            where l.id=? and l.owner=? and l.state='ready' and s.digest=? and s.expires>?""",
+                (uid, owner, login, now()),
+            ).fetchone()
+            if not row:
+                raise HTTPException(404, "Lesson unavailable.")
+            if row["rev"] != rev:
+                raise HTTPException(409, "Reopen the updated lesson first.")
+            p = json.loads(row["profile"])
+            info = {k: p[k] for k in ("title", "question", "choices")}
+            info["terms"] = [t["term"] for t in json.loads(row["report"])["terms"]]
+        sock = socket.socket()
+        try:
+            if sys.platform == "win32":
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            sock.bind((ip, 0))
+            sock.listen(64)
+        except OSError:
+            sock.close()
+            raise HTTPException(
+                503, "Could not open this network. Try another address."
+            ) from None
+        host = ip + ":" + str(sock.getsockname()[1])
+        cfg = uvicorn.Config(
+            None,
+            access_log=False,
+            log_config=None,
+            proxy_headers=False,
+            limit_concurrency=80,
+            timeout_keep_alive=4,
+            timeout_graceful_shutdown=3,
+            loop="asyncio:SelectorEventLoop",
+            lifespan="off",
+        )
+        server = StudentServer(cfg)
+        room = Room(
+            uid, owner, login, host, info, min(now() + TTL, row["expires"]), server
+        )
+        server.room = room
+        cfg.app = student_app(room, schema)
+        current = room
+        thread = threading.Thread(target=serve, args=(room, sock), daemon=True)
+        thread.start()
+        for _ in range(150):
+            if server.started:
+                return status(owner)
+            if not thread.is_alive():
+                break
+            time.sleep(0.02)
+        stop(room)
+        raise HTTPException(503, "The student page could not start.")

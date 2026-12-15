@@ -1,0 +1,266 @@
+.pulseWrap {
+  container-type: inline-size;
+  gap: 14px;
+}
+.pulseWrap .strip button {
+  font-size: 13px;
+  gap: 6px;
+  padding: 6px 4px;
+}
+.pulseWrap .strip svg {
+  width: 16px;
+}
+.pulseWrap .strip .on {
+  color: #42368c;
+}
+.swarm {
+  padding: 16px;
+  background:
+    radial-gradient(ellipse at 100% 0%, #ffe5d899, transparent 60%),
+    linear-gradient(150deg, #edebff, #f1f5ff 75%, #f4effe);
+  border: 1px solid #e1e1f6;
+  border-radius: 20px;
+}
+.sim-label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: #5441a3;
+  font-weight: 700;
+  font-size: 13px;
+}
+.swarm select {
+  font-size: 12px;
+  padding: 7px;
+  width: auto;
+  border-color: #211f381a;
+  font-weight: 640;
+  background: #ffffffb3;
+  cursor: pointer;
+}
+.scoreline {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 11px 0 16px;
+}
+.scoreline strong {
+  font: 800 43px/1.2 var(--display);
+  letter-spacing: -0.06em;
+}
+.scoreline strong small {
+  font-size: 19px;
+  letter-spacing: -0.03em;
+}
+.scoreline div {
+  display: grid;
+  font-size: 14px;
+}
+.scoreline small,
+.studentDetail small,
+.simulationNote,
+.voteRow small {
+  color: #55576c;
+  font-size: 12.5px;
+}
+.swarmGrid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+.swarmGrid button {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  border: 1px solid transparent;
+  background: #ffffff8c;
+  padding: 6px 0;
+  border-radius: 13px;
+  font-size: 12px;
+  transition:
+    background 0.18s,
+    border-color 0.18s;
+}
+.swarmGrid button:hover {
+  background: white;
+}
+.swarmGrid button[aria-pressed="true"] {
+  background: white;
+  border-color: #7353c6;
+  box-shadow:
+    0 0 0 1px #7353c6,
+    0 3px 12px #6045bd20;
+}
+.swarmGrid svg.learner {
+  width: 32px;
+  height: 32px;
+}
+.swarmGrid b {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  font-weight: 700;
+  font-size: 12px;
+}
+.swarmGrid b svg {
+  width: 11px;
+  height: 11px;
+  color: #aa5a07;
+}
+.studentDetail {
+  background: #ffffffed;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  font-size: 14px;
+}
+.studentDetail p {
+  margin: 6px 0;
+}
+.studentDetail .between b {
+  color: #4c389d;
+}
+.studentDetail details {
+  padding: 6px 0 0;
+  margin-top: 8px;
+}
+.studentDetail summary {
+  font-size: 12px;
+  color: #585572;
+}
+.studentDetail details[open] summary {
+  margin-bottom: 5px;
+}
+.deduct {
+  margin: 8px 0;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.studentDetail .learnerVoice {
+  font-size: 15px;
+  line-height: 1.45;
+}
+.studentDetail .nextTime {
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: #f6f4ff;
+  border-radius: 10px;
+}
+.studentDetail .nextTime b {
+  color: #544194;
+  font-size: 13px;
+}
+.studentDetail .nextTime p {
+  margin: 2px 0 0;
+}
+.studentDetail details p {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.studentDetail details b {
+  font-size: 12px;
+  color: #565571;
+}
+.studentDetail summary {
+  font-size: 13px;
+  min-height: 28px;
+  align-items: center;
+}
+.simulationNote {
+  padding: 0 3px;
+  line-height: 1.45;
+}
+.swarmVotes {
+  font-size: 14px;
+  padding: 0 2px;
+}
+.swarmVotes > p,
+.swarmMethod p {
+  font-size: 13px;
+  color: var(--sub);
+  margin: 4px 0 10px;
+}
+.nomination {
+  margin: 12px 0;
+}
+.voteRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.voteRow div {
+  background: #f1f1f6;
+  height: 7px;
+  border-radius: 8px;
+  overflow: hidden;
+  flex: 1;
+}
+.voteRow i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #725bd5, #ac83db);
+  border-radius: 8px;
+}
+.suggestion {
+  background: #f5f3ff;
+  border-radius: 14px;
+  padding: 13px 15px;
+}
+.suggestion b {
+  color: #554394;
+}
+@container (max-width:365px) {
+  .swarm {
+    padding: 11px;
+  }
+  .pulseWrap .strip button {
+    font-size: 12px;
+  }
+  .pulseWrap .strip svg {
+    display: none;
+  }
+  .swarmGrid {
+    gap: 5px;
+  }
+  .swarmGrid button {
+    font-size: 11px;
+  }
+  .swarmGrid svg.learner {
+    width: 28px;
+    height: 28px;
+  }
+  .scoreline {
+    gap: 10px;
+  }
+  .scoreline strong {
+    font-size: 36px;
+  }
+  .sim-label {
+    font-size: 12px;
+  }
+  .swarm select {
+    padding: 6px 2px;
+    max-width: 49%;
+  }
+  .studentDetail {
+    padding: 11px;
+  }
+  .studentDetail .between {
+    flex-wrap: wrap;
+  }
+}
+@container (max-width:274px) {
+  .swarmGrid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .swarm .between,
+  .scoreline,
+  .swarmVotes .between {
+    flex-wrap: wrap;
+  }
+  .swarm select {
+    max-width: 100%;
+  }
+}

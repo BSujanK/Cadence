@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+work/
+weights/
+state/
+*.log
+node_modules/
+dist/
+.pytest_cache/
+*.zip
+.env
+*.tsbuildinfo
+*.tmp
+.ruff_cache/

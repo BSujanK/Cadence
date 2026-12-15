@@ -1,0 +1,185 @@
+.simplifyBtn {
+  width: 100%;
+  justify-content: center;
+  margin-top: 12px;
+  min-height: 40px;
+  border: 1px solid #dedafd;
+  background: linear-gradient(110deg, #f3f1ff, #fff3ec);
+  color: #563796;
+}
+.simplifyBtn:hover {
+  background: #ece9fc;
+}
+.easier {
+  height: clamp(560px, calc(100vh - 225px), 850px);
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+.easeHead {
+  padding: 12px 21px 15px;
+  border-bottom: 1px solid var(--edge);
+  background: linear-gradient(135deg, #fff 30%, #f6f3ff);
+}
+.easeHead .text {
+  padding: 5px 0;
+  font-size: 13px;
+}
+.easeHead h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 16px;
+  font-size: 21px;
+}
+.easeHead h2 svg {
+  color: #6944bb;
+  width: 21px;
+  height: 21px;
+}
+.easeTabs {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.easeTabs button {
+  font-size: 12.5px;
+  padding: 6px 10px;
+  min-height: 31px;
+  background: #fff;
+  border: 1px solid #e1e1e9;
+  color: #4d4d65;
+}
+.easeTabs button[aria-pressed="true"] {
+  background: var(--ink);
+  color: white;
+  border-color: var(--ink);
+}
+.easeBody {
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 14px;
+}
+.easeBody > * {
+  flex: none;
+}
+.easeHint,
+.rationale,
+.easeProgress {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #58596a;
+}
+.easeProgress progress {
+  width: 100%;
+  height: 6px;
+  accent-color: #7155ce;
+  margin-top: 7px;
+}
+.rewrite,
+.termReply {
+  padding: 15px;
+  border: 1px solid var(--edge);
+  border-radius: 17px;
+  line-height: 1.55;
+}
+.rewrite small,
+.rewriteTags b,
+.draft b,
+.sourceNote b {
+  font-weight: 680;
+  font-size: 12px;
+}
+.rewrite small {
+  display: block;
+  margin: 13px 0 3px;
+}
+.rewriteTags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.rewriteTags b {
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: #f0eefe;
+  color: #523598;
+}
+.rewrite .was {
+  font-size: 15px;
+  line-height: 1.5;
+  font-weight: 550;
+}
+.rewrite .rationale,
+.rewrite .sourceNote {
+  margin: 10px 0;
+}
+.draft {
+  background: linear-gradient(115deg, #eeefff, #f6f4ff);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-top: 12px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+.draft b,
+.sourceNote b {
+  display: flex;
+  gap: 6px;
+  color: #51398d;
+  margin-bottom: 3px;
+}
+.sourceNote svg {
+  width: 15px;
+}
+.learnBanner,
+.emptyTips {
+  padding: 14px;
+  border-radius: 13px;
+  background: #fff5e8;
+  color: #714319;
+}
+.learnBanner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+}
+.termReply p {
+  margin-top: 4px;
+}
+.termReply b {
+  font: 720 16px var(--display);
+}
+.termReply small {
+  display: block;
+  margin-top: 4px;
+}
+.classLink {
+  color: #603e9a;
+  background: #f6f3ff;
+  padding: 12px;
+}
+@container (max-width:370px) {
+  .easeHead,
+  .easeBody {
+    padding: 12px;
+  }
+  .easeHead h2 {
+    font-size: 18px;
+  }
+  .easeTabs button {
+    font-size: 12px;
+    padding: 6px;
+  }
+  .rewrite {
+    padding: 12px;
+  }
+  .draft {
+    font-size: 14px;
+  }
+}

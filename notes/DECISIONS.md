@@ -1,0 +1,29 @@
+# Release decision record · 14 December 2026
+
+Cadence should help an instructor revise one hard explanation and check it with an application question. The primary pedagogical endpoint for a future controlled trial is delayed transfer to an unfamiliar example. The person who teaches the course chooses which suggestions to try and controls response data. No score of teacher worth or inferred student emotion.
+
+## Automatic transcription and clearer explanations · 15 December 2026
+
+Whisper large-v3-turbo uses glossary hints on new uploads. A second English recognizer listens to uncertain spans. Substitutions require a low-confidence word, a much stronger glossary match, and matching neighbors and timing. Keep other disagreements, preserve saved transcripts and suppress grammar and reference claims on unresolved passages. This design trades processing time for a second observation. Measure word errors, missed terms and false changes on representative classroom audio before claiming an improvement.
+
+The explanation view combines phrase rules, teaching examples, a T5 grammar model and DeBERTa comparisons with relevant notes or definitions. The app keeps only conservative grammar changes. A possible contradiction depends on the quality of the supplied reference. Missing coverage and missed errors remain possible. Recheck feedback against subject experts before relying on it. Store passage suggestions per lesson and clear them when settings change. Recompute class evidence separately from imported replies. Keep student self-reports separate from performance on the linked question.
+
+## Deployment boundary
+
+Build for an instructor workstation on Windows, English, CPU, a teacher-focused camera and one dominant voice. Use a private local account and loopback HTTP so raw media stays on the workstation. Single node and serialized inference bound memory use. Keep authentication separate from worker lifetime. Use database transactions for job state, ownership, feedback and revision decisions. Each input file has a random identifier. An interrupted job can restart from its durable source. The UI must show missing channels and timestamps. Never convert missing evidence into a bad score.
+
+A hosted classroom service would need tenant integration, managed key storage, TLS, an institutional retention agreement and an independently reviewed deployment. The local QR workflow below supports phones on the same network. Offline response files remain available.
+
+## QR check-ins and isolation
+
+A separate in-process server on one selected private interface keeps recordings, teacher cookies and studio APIs on loopback. A hosted relay would work across isolated networks but introduce external data handling. Room state lives only in memory. Saved answers use the existing replies table and cascade with lesson removal. No schema change is needed.
+
+An authenticated teacher starts a room with POST /api/lesson/{uid}/live and a current revision. GET /api/live returns its status to the owner. DELETE /api/lesson/{uid}/live closes the room. A second class is refused while a room is active. On a phone, GET / serves only a static form. The browser sends the fragment token as X-Room for GET /question and POST /submit. Only the lesson title, terms, question and choices are returned. Submission checks repeat authorization inside the write transaction. Duplicate IDs return the same receipt without changing counts. Closed links expire or disconnect. The listener limits collection to 500 replies and 150 submission attempts per minute. These are caps, not tested capacity.
+
+This choice assumes a trusted local network, reachable private IPv4 and permission to host a local form. HTTP leaves link and response data observable on the network. A browser receipt is no proof of identity. Before wider deployment, test real phones and representative school networks. Use managed HTTPS and identity controls where private networks or low-stakes collection are insufficient. The automated acceptance path decodes the QR image in an isolated classroom fixture, submits in a separate browser context, checks the teacher count, reloads the student receipt and ends the room.
+
+## Learning contract before training
+
+One labeled higher education feedback text is one example. Evaluate whether a pretrained semantic encoder with a supervised linear head beats majority class and a TF-IDF logistic classifier on macro F1. Use the GPL teaching feedback repository, pin its exact file digest and keep raw examples out of distribution. Collapse literal duplicates, quarantine conflicting labels and group near-duplicates before splitting. No author or institution holdout can be claimed if IDs are absent. Select the model on validation only. Require validation macro F1 above 0.60 and precision at least 0.80 for displayed predictions, maximizing coverage under that constraint. Abstain on uncertain or empty text. Record a final unseen test and uncertainty, even if it fails. Inspect class confusion and short comments. Never route a teaching decision solely by sentiment. Direct learner signals are the fallback. Refit only after explicit authorization to use local course labels.
+
+Use filtered fundamental frequency, speech rate, pauses, beat alignment, hand pose events and definition context to recommend specific revisable passages. Compare each speaker to their own typical delivery. Test a known tone, silence, an authentic lesson, an open-hand sample, absent hands and a class response with mismatched clarity and correctness. A suggestion is a hypothesis. Split future trials by instructor and evaluate a transcript-only comparator. Reject any product claim of improved learning before such a trial.

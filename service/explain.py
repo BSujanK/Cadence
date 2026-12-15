@@ -1,0 +1,439 @@
+"""Evidence for coaching. Keep suggested wording separate from verbatim speech."""
+
+import re
+from difflib import SequenceMatcher
+
+from . import language
+from .coach import pattern
+
+PLAIN = {
+    "in order to": "to",
+    "in conjunction with": "with",
+    "in the majority of cases": "usually",
+    "in close proximity to": "near",
+    "has the ability to": "can",
+    "have the ability to": "can",
+    "in spite of the fact that": "although",
+    "at the present time": "now",
+    "is indicative of": "suggests",
+    "make use of": "use",
+    "makes use of": "uses",
+    "commences": "starts",
+    "commencing": "starting",
+    "endeavor to": "try to",
+    "a variety of different": "different",
+    "due to the fact that": "because",
+    "in the event that": "if",
+    "in the absence of": "without",
+    "in the vicinity of": "near",
+    "for the purpose of": "for",
+    "a large number of": "many",
+    "a significant number of": "many",
+    "prior to": "before",
+    "subsequent to": "after",
+    "at this point in time": "now",
+    "with respect to": "about",
+    "as a consequence of": "because of",
+    "in other words, in other words": "in other words",
+    "utilization": "use",
+    "utilize": "use",
+    "utilizes": "uses",
+    "utilizing": "using",
+    "utilized": "used",
+    "facilitate": "help with",
+    "commence": "start",
+    "approximately": "about",
+    "demonstrate": "show",
+    "demonstrates": "shows",
+    "necessitates": "requires",
+    "ascertain": "find out",
+    "subsequently": "then",
+    "consequently": "so",
+    "therefore": "so",
+    "nevertheless": "still",
+    "comprehend": "understand",
+    "methodology": "method",
+    "sufficient": "enough",
+    "numerous": "many",
+    "predominantly": "mostly",
+    "exhibits": "shows",
+    "constitutes": "forms",
+    "terminate": "end",
+    "terminates": "ends",
+}
+SWAP = re.compile(
+    r"\b(?:"
+    + "|".join(re.escape(p) for p in sorted(PLAIN, key=len, reverse=True))
+    + r")\b",
+    re.IGNORECASE,
+)
+EXAMPLES = {
+    "recursion": "Think of a folder that contains more folders. To count the files, count the files in each smaller folder the same way. Stop when there are no more folders inside.",
+    "surface tension": "Why does a small drop of water stay round?",
+    "velocity": "A car moving east at 30 km/h and a car moving west at 30 km/h have the same speed but different velocities.",
+    "acceleration": "When a car turns a corner at a steady speed, its direction changes. That is acceleration too.",
+    "algorithm": "Think of the steps you follow to sort a pile of cards.",
+    "molecules": "A water molecule has two hydrogen atoms and one oxygen atom.",
+    "microgravity": "Inside a spacecraft in orbit, the crew and their equipment fall together. That’s why they seem to float.",
+    "photosynthesis": "A leaf uses light to make sugar from water and carbon dioxide.",
+    "denominator": "In three quarters, the 4 tells us the whole was split into four equal parts.",
+    "slope": "If a line rises two squares for each square to the right, its slope is two.",
+}
+WORD = re.compile(r"[\w’'-]+")
+
+
+def units(report):
+    result = []
+    for i, s in enumerate(report["segments"]):
+        prev = result[-1] if result else None
+        if (
+            prev
+            and s["t"] - prev["end"] < 1.5
+            and s["end"] - prev["t"] < 22
+            and i - prev["index"] < 5
+            and len(prev["text"]) + len(s["text"]) < 350
+            and not re.search(r'[.?!…]["’”)]?$', prev["text"])
+        ):
+            prev["text"] += " " + s["text"].strip()
+            prev["end"] = s["end"]
+            prev["uncertain"] |= s.get("verify", False)
+        else:
+            result.append(
+                {
+                    "index": i,
+                    "t": s["t"],
+                    "end": s["end"],
+                    "text": s["text"].strip(),
+                    "uncertain": s.get("verify", False),
+                }
+            )
+    return result
+
+
+def grammar_edit(original, proposed):
+    # Accept a single short, grammatical change. Reconstruct from the original so names,
+    # numbers, punctuation, formulae and surrounding words cannot be rewritten.
+    a = list(WORD.finditer(original))
+    b = list(WORD.finditer(proposed))
+    old = [m.group().lower() for m in a]
+    new = [m.group().lower() for m in b]
+    edits = [
+        e
+        for e in SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+        if e[0] != "equal"
+    ]
+    if len(edits) != 1:
+        return None
+    op, i, j, k, l = edits[0]
+    if op != "replace" or j - i != 1 or l - k != 1:
+        return None
+    before, after = old[i], new[k]
+    pairs = [
+        {"am", "is", "are"},
+        {"was", "were"},
+        {"has", "have"},
+        {"do", "does"},
+        {"a", "an"},
+        {"this", "these"},
+        {"that", "those"},
+    ]
+    if any({before, after} <= p for p in pairs):
+        reason = (
+            "Choose the article that fits the next sound."
+            if before in ("a", "an")
+            else "Check which form goes with the person or thing you’re describing."
+        )
+    elif (
+        before.isalpha()
+        and after.isalpha()
+        and min(len(before), len(after)) >= 2
+        and (
+            before in {after + "s", after + "es"}
+            or after in {before + "s", before + "es"}
+        )
+    ):
+        reason = "Check whether you mean one or more than one."
+    else:
+        return None
+    token = a[i].group()
+    replacement = after.capitalize() if token[0].isupper() else after
+    return original[: a[i].start()] + replacement + original[
+        a[i].end() :
+    ], f"Try “{replacement}” instead of “{token}”. {reason}"
+
+
+def statement(text):
+    return not re.search(
+        r"\?|\b(?:wrong|false|mistake|misconception|suppose|imagine|if|some people|might think|incorrect|myth)\b",
+        text,
+        re.IGNORECASE,
+    )
+
+
+def references(text, terms, notes):
+    # Only use a note with a shared teaching term or two content words.
+    words = set(re.findall(r"[a-z]{5,}", text.lower())) - {
+        "which",
+        "there",
+        "their",
+        "would",
+        "means",
+        "these",
+        "about",
+        "could",
+        "because",
+        "every",
+        "where",
+        "those",
+        "using",
+    }
+    candidates = []
+    for note in notes:
+        overlap = len(words.intersection(re.findall("[a-z]{5,}", note.lower())))
+        if overlap >= 2 or any(pattern(t["term"]).search(note) for t in terms):
+            candidates.append((overlap, note))
+    if candidates:
+        yield "Your course notes", max(candidates)[1]
+    for term in terms:
+        if term["hint"] and re.search(
+            pattern(term["term"]).pattern
+            + r"\s+(?:is|are|refers to|means|describes|equals|measures|does|has|represents|can be|will|cannot|never|always)\b",
+            text,
+            re.IGNORECASE,
+        ):
+            yield (
+                ("Your glossary" if term["source"] == "Course" else "Subject glossary"),
+                term["term"].capitalize() + " means " + term["hint"].rstrip(".") + ".",
+            )
+
+
+def introduce(t, matched, profile):
+    term = t["term"]
+    hint = t["hint"].rstrip(".")
+    context = {m["term"] for m in matched}
+    if (
+        profile["subject"] in {"Physics", "Chemistry"}
+        and {"surface tension", "molecules"} <= context
+        and term in {"surface tension", "molecules"}
+    ):
+        return "Think of a tiny drop of water. Its molecules pull on one another. That pull makes the surface tend to shrink, helping the drop stay round. We call this effect surface tension."
+    if (
+        term == "polar"
+        and profile["subject"] == "Physics"
+        and "positive" in hint
+        and "negative" in hint
+    ):
+        return "One end of a water molecule is slightly positive. The other end is slightly negative. That’s what we mean when we say water is polar."
+    example = EXAMPLES.get(term) if t["source"] == "Subject" else None
+    definition = (
+        (
+            "Molecules are "
+            if term == "molecules"
+            else "“" + term[:1].upper() + term[1:] + "” means "
+        )
+        + hint
+        + "."
+    )
+    return (example + " " if example else "") + definition
+
+
+def simpler(text, protected):
+    changes = []
+
+    def replace(m):
+        key = m.group().lower()
+        if any(m.start() < end and m.end() > start for start, end in protected):
+            return m.group()
+        word = PLAIN[key]
+        changes.append("“" + m.group() + "” → “" + word + "”")
+        return word.capitalize() if m.group()[0].isupper() else word
+
+    return SWAP.sub(replace, text), list(dict.fromkeys(changes))
+
+
+def break_up(text):
+    # Keep cause, conditions and negation intact.
+    for match in re.finditer(
+        r"(?:;\s+|,\s+(?=(?:and |but |so |then |which means |because )\b))",
+        text,
+        re.IGNORECASE,
+    ):
+        a, b = text[: match.start()], text[match.end() :]
+        if min(len(a.split()), len(b.split())) < 4 or re.search(
+            r"^(if|unless|although|when|while)\b", a, re.IGNORECASE
+        ):
+            continue
+        b = re.sub("^which means ", "that means ", b, flags=re.IGNORECASE)
+        if b.lower().startswith("because "):
+            continue
+        return a + ". " + b[:1].upper() + b[1:]
+    return text
+
+
+def analyze(row, report, profile):
+    text = row["text"]
+    words = WORD.findall(text)
+    matched = [t for t in report["terms"] if pattern(t["term"]).search(text)]
+    teach = [t for t in matched if not t["known"] and t["hint"]]
+    targets = [
+        t for t in teach if t["index"] >= row["index"] and t["t"] <= row["end"] + 0.1
+    ]
+    reasons = {}
+    reference = None
+    source = None
+    conflict = False
+    checked = False
+    corrected = text
+    if (
+        not row["uncertain"]
+        and 3 <= len(words) <= 55
+        and not re.search(r"[={}<>]|https?://", text)
+    ):
+        with language.inference:
+            suggestion = grammar_edit(text, language.grammatical(text))
+        if suggestion:
+            corrected, reasons["Grammar"] = suggestion
+    if not row["uncertain"] and statement(text):
+        notes = [
+            n.strip()
+            for n in profile["notes"].splitlines()
+            if 8 <= len(n.strip()) <= 600
+        ][:64]
+        for src, ref in list(references(text, matched, notes))[:3]:
+            with language.inference:
+                label, score = language.compare(ref, corrected)
+            checked = True
+            if label == "contradiction" and score >= 0.92:
+                reasons["Accuracy"] = (
+                    "This may disagree with "
+                    + (
+                        "the subject glossary"
+                        if src == "Subject glossary"
+                        else src.lower()
+                    )
+                    + ". Compare the two statements in context."
+                )
+                conflict = True
+                reference, source = ref, src
+                break
+            if label == "entailment" and score >= 0.9:
+                reference, source = ref, src
+                break
+    protected = [
+        match.span()
+        for t in matched
+        for match in pattern(t["term"]).finditer(corrected)
+    ]
+    simple, changes = simpler(corrected, protected)
+    if changes:
+        reasons["Words"] = "Use everyday wording. " + " · ".join(changes[:3])
+    if targets:
+        key = targets[0]["term"]
+        reasons["Words"] = (
+            reasons.get("Words", "")
+            + " Introduce “"
+            + key
+            + "” with a familiar example."
+        ).strip()
+    splits = break_up(simple)
+    if (
+        len(words) >= 28
+        or len(
+            re.findall(
+                r"\b(and|because|which|whereas|although|while|therefore|consequently)\b",
+                text,
+                re.IGNORECASE,
+            )
+        )
+        >= 3
+        or len(targets) >= 3
+    ):
+        reasons["Clarity"] = (
+            "Several ideas arrive together. Give the class time to follow one before adding the next."
+        )
+    if not reasons:
+        return None
+    draft = corrected
+    if conflict:
+        draft = reference
+    elif targets and not changes and not reasons.get("Grammar"):
+        draft = introduce(targets[0], matched, profile)
+        if row["uncertain"]:
+            draft += " Can you show me an example?"
+    elif targets:
+        draft = splits + " " + introduce(targets[0], matched, profile)
+    elif "Clarity" in reasons and splits == simple and len(words) >= 12:
+        # A rehearsal pause, not invented connective words.
+        mid = len(simple.split()) // 2
+        tokens = simple.split()
+        breaks = [
+            i
+            for i, w in enumerate(tokens)
+            if 4 < i < len(tokens) - 4
+            and (
+                w.lower()
+                in {
+                    "and",
+                    "but",
+                    "so",
+                    "because",
+                    "which",
+                    "when",
+                    "then",
+                    "where",
+                    "to",
+                    "in",
+                    "with",
+                    "that",
+                    "for",
+                    "from",
+                    "of",
+                }
+                or tokens[i - 1].endswith(",")
+            )
+        ]
+        if breaks:
+            cut = min(breaks, key=lambda i: abs(i - mid))
+            draft = " ".join(tokens[:cut]) + " [pause] " + " ".join(tokens[cut:])
+        else:
+            draft = simple + " [pause] Which part would you like me to show again?"
+    else:
+        draft = splits
+    if "Clarity" in reasons and draft == text:
+        draft += " [pause] Which step should we go over together?"
+    return {
+        **row,
+        "reasons": reasons,
+        "draft": draft,
+        "reference": reference,
+        "source": source,
+        "checked": checked,
+        "corrected": corrected if corrected != text else None,
+    }
+
+
+def evidence(doc):
+    profile = doc["profile"]
+    replies = doc["replies"]
+    answer = [r for r in replies if r.get("answer") is not None]
+    target = profile.get("checkTerm", "").strip().lower()
+    if not target and profile.get("question"):
+        choice = profile["choices"][profile["correct"]].strip().lower()
+        if any(t["term"] == choice for t in doc["report"]["terms"]):
+            target = choice
+    terms = [t["term"] for t in doc["report"]["terms"]]
+    if target and target not in terms:
+        terms.append(target)
+    return [
+        {
+            "term": t,
+            "requests": sum(r["term"].lower() == t for r in replies),
+            "confident": sum(t in r.get("understood", []) for r in replies),
+            "linked": t == target,
+            "answered": len(answer) if t == target else 0,
+            "correct": sum(r["answer"] == profile["correct"] for r in answer)
+            if t == target
+            else 0,
+        }
+        for t in terms
+    ]
