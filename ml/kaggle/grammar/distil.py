@@ -256,6 +256,7 @@ torch.onnx.export(
     output_names=["logits"],
     dynamic_axes={k: {0: "batch", 1: "seq"} for k in ["input_ids", "attention_mask", "token_type_ids", "logits"]},
     opset_version=17,
+    dynamo=False,
 )
 from onnxruntime.quantization import QuantType, quantize_dynamic  # noqa: E402
 
