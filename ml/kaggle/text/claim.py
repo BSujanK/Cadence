@@ -27,7 +27,7 @@ os.environ["TOKENIZERS_PARALLELISM"] = "false"
 START = time.time()
 SMOKE = False
 BATCH, ACCUM = (8, 1) if SMOKE else (8, 2)
-STEPS = 200 if SMOKE else 1000
+STEPS = 200 if SMOKE else 1600
 EVAL_N = 100 if SMOKE else 2000
 EVAL_AT = [STEPS // 2, STEPS] if SMOKE else [round(STEPS * f / 6) for f in range(1, 7)]
 TRAIN_LIMIT_S = 6.5 * 3600
@@ -262,7 +262,7 @@ for step in range(1, STEPS + 1):
         if not torch.isfinite(loss):
             report["nonfinite_losses"] += 1
         scaler.scale(loss).backward()
-        losses.append(float(loss) * ACCUM)
+        losses.append(float(loss.detach()) * ACCUM)
     scaler.unscale_(opt)
     torch.nn.utils.clip_grad_norm_(params, 1.0)
     scaler.step(opt)
