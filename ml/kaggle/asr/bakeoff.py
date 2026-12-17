@@ -219,10 +219,12 @@ def prepare():
     return DATA / "manifest.json"
 
 
-def worker_env():
-    libs = [d for sp in site.getsitepackages() for d in glob.glob(f"{sp}/nvidia/*/lib")]
+def worker_env(model):
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="0")
-    env["LD_LIBRARY_PATH"] = ":".join(libs + [env.get("LD_LIBRARY_PATH", "")])
+    if model != "parakeet":
+        # ctranslate2 does not find the CUDA libraries that the image's torch ships unless they are on the path.
+        libs = [d for sp in site.getsitepackages() for d in glob.glob(f"{sp}/nvidia/*/lib")]
+        env["LD_LIBRARY_PATH"] = ":".join(libs + [env.get("LD_LIBRARY_PATH", "")])
     return env
 
 
@@ -233,7 +235,7 @@ def run_worker(python, model, manifest):
     script.write_text(WORKER_SRC, encoding="utf8")
     proc = subprocess.Popen(
         [python, str(script), model, str(manifest), str(ROOT / "hyp")],
-        env=worker_env(),
+        env=worker_env(model),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -249,18 +251,19 @@ def run_worker(python, model, manifest):
 
 
 def nemo_python():
-    # NeMo pins older lightning/omegaconf than the rest of the stack, so it gets its own venv. The image's
-    # Python has no ensurepip, so uv creates the venv.
+    # NeMo pins older lightning/omegaconf than the rest of the stack and pulls its own torch, so it gets an isolated
+    # venv (the image's torchvision does not match that torch). The image's Python has no ensurepip, so uv makes it.
     venv = DATA / "nemo_venv"
     py = str(venv / "bin" / "python")
     try:
         pip("uv")
+        subprocess.run([sys.executable, "-m", "uv", "venv", "--python", sys.executable, str(venv)], check=True)
         subprocess.run(
-            [sys.executable, "-m", "uv", "venv", "--system-site-packages", "--python", sys.executable, str(venv)],
+            [sys.executable, "-m", "uv", "pip", "install", "--python", py, "nemo_toolkit[asr]==3.0.0", "torch==2.12.0", "nvidia-ml-py"],
             check=True,
         )
-        subprocess.run([sys.executable, "-m", "uv", "pip", "install", "--python", py, "nemo_toolkit[asr]"], check=True)
-        subprocess.run([py, "-c", "import nemo.collections.asr"], check=True)
+        check = "import torch, nemo.collections.asr; assert torch.cuda.is_available(), 'no CUDA in the NeMo venv'"
+        subprocess.run([py, "-c", check], check=True)
         return py
     except subprocess.CalledProcessError as e:
         print(f"NeMo install failed: {e}", flush=True)
