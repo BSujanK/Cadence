@@ -6,3 +6,4 @@
 2026-12-16T02:36:27+05:30 fresh2 T5: CADENCE_HOME=<scratch> PYTHONPATH=. .venv/Scripts/python.exe C:/Users/sujan/Cadence-wt/models/ml/grammar_eval.py work/kaggle/out/grammar2/grammar/teacher_labels.json work/grammar-eval/fresh2-t5.json --fresh work/kaggle/out/grammar/grammar/teacher_labels.json 1000:2000
 2026-12-16T02:57:12+05:30 TEST LOOK 1 (nli test.json): shipped weights/nli vs distilled per-channel int8 (cadence-nli-distil v2, checkpoint step 2036)
 2026-12-16T02:57:28+05:30 TEST LOOK 1 result: shipped acc 0.75, @0.92 tp16 fp5 fn5; distilled acc 0.667, @0.92 tp11 fp2 fn10 -> keep shipped NLI
+2026-12-17T23:28:00+05:30 kaggle sujanshettigar/cadence-text-claim-smoke (T4): smoke (200 steps, 100 eval pairs); re-push: python ml/kaggle/push.py <copy of text/claim.py with SMOKE = True> cadence-text-claim-smoke sujanshettigar; fetch: kaggle kernels output sujanshettigar/cadence-text-claim-smoke -p work/kaggle/out/text-claim-smoke
