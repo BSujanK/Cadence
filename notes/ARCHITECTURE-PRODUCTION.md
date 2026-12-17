@@ -1,6 +1,8 @@
 # Cadence production architecture
 
-Status: proposal, 2026-12-17. Not approved. Supersedes the workstation-only constraint in DECISIONS.md lines 13, 15 and 19 once approved.
+Status: proposal, 2026-12-17. Supersedes the workstation-only constraint in DECISIONS.md lines 13, 15 and 19 once approved.
+
+Owner's direction, 2026-12-17: the current stage is building the application with the best open-weight models, fine-tuned and tested on real public data on Kaggle. Nothing is hosted yet, so the hosting parts (sections 3 D1, D2, D5 and D6, tenancy and the cloud layout) wait until a host is chosen. Every model must train and run its tests on Kaggle's 16 GB T4 or P100. That rules out Nemotron 3.5 Transcribe, which needs a 48 GB+ GPU, so the glossary second listen uses Parakeet TDT 0.6B v3 with phrase boosting.
 
 ## 1. Problem
 
@@ -34,7 +36,7 @@ Chosen for accuracy first, then reliability (timestamps, calibrated scores, dete
 |---|---|---|---|
 | Speech, first pass | [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), 2B | Lowest Open ASR mean WER among models with built-in word timestamps: 4.97 over 9 sets, AMI 6.52, Earnings-22 4.27. 3,969x real time on one H100 with timestamps, so a 60-minute lesson takes about a second. No keyword biasing. | Apache 2.0 |
 | Speech, second listen with the glossary | [Nemotron 3.5 Transcribe 30B-A4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B), FP8 | Takes context terms in the prompt, gives word timestamps, handles up to an hour per request. Mean WER 4.71 on its own card; Cohere's card lists it at 6.13 on a set that includes two hidden tests, so the two cards are not comparable. | OpenMDW-1.1, not yet read |
-| Fallback for the second listen | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) with NeMo phrase boosting | Used only if the OpenMDW licence or Nemotron's GPU cost fails review. | CC-BY-4.0 |
+| Second listen in the build stage | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) with NeMo phrase boosting | Runs and fine-tunes on a Kaggle T4, has word timestamps, and the card states CC-BY-4.0. Nemotron returns only if a 48 GB+ GPU becomes available. | CC-BY-4.0 |
 | Claim checking, grammar, comment tone | Gemma 4 12B instruct, one LoRA adapter per task, served together | One backbone fine-tuned for all three text tasks. LLM judges lead the fact-checking benchmarks (the app's own 7B judge caught 19 of 19 contradictions where the shipped encoder caught 14). The 12B is the largest Gemma 4 that should fit QLoRA on a 16 GB Kaggle T4 (estimate from its 11.95B parameters at 4 bits; step 2b checks it, and that the instruct checkpoint is published). Separate adapters avoid the interference reported for one shared multi-task adapter. | Apache 2.0 |
 | Body and hand keypoints | RTMW-l 384x288 (MMPose), ONNX on GPU | Whole-body keypoints with hand AP 66.3 on COCO-WholeBody, above DWPose-l (62.1). Batches on GPU, where MediaPipe has no Windows or server GPU path. | MMPose licence to confirm |
 | Gesture phases | Small ST-GCN + transformer over RTMW keypoints, trained on Kaggle | Published co-speech detectors of this shape reach stroke F1 58.4, gesture-unit F1 67.2. Output is "gesturing / pointing / still" segments, not emotion. | Own model; GRW data licence to confirm |
@@ -300,7 +302,7 @@ Steps 1 and 2 use the two Kaggle GPU sessions in parallel. Step 3 runs alongside
 | # | Step | Files | Done when | Who |
 |---|---|---|---|---|
 | 0 | Read the OpenMDW-1.1, MMPose/RTMW and GRW licences | `notes/SOURCES.md` | Each allowed or blocked for hosted commercial use, quoted | Opus inline |
-| 1 | ASR bake-off on Kaggle: Cohere 2.0 and Parakeet v3 on AMI, Earnings-22 and a TED-LIUM evaluation split. Measure WER, word-timestamp drift against forced alignment, glossary-term recall. Nemotron needs 48 GB+, so it waits for a paid GPU (owner's yes). | `ml/kaggle/asr/*`, `ml/results/asr_gpu.jsonl` | Table of WER, timestamp error and term recall with intervals | `builder` (Sonnet) |
+| 1 | ASR bake-off on Kaggle: Cohere 2.0 (and Nano), Parakeet v3 with and without boosting, and Whisper turbo on AMI, Earnings-22 and TED-LIUM test. Measure WER with intervals, T4 speed, timestamp consistency and glossary-term recall. | `ml/kaggle/asr/*`, `ml/results/asr_gpu.jsonl` | Table of WER, timestamp error and term recall with intervals | `builder` (Sonnet) |
 | 2a | Build the 300-pair in-domain claim test, plus validation, from public lecture transcripts | `ml/kaggle/nli/test300.json` | Two-pass labels; agreement reported | Opus plus `builder` |
 | 2b | QLoRA of Gemma 4 12B on a Kaggle T4 for `claim`; DeBERTa-v3-large baseline | `ml/kaggle/text/*` | Trains in fp16 without divergence; one logged look at the test; decision recorded | `builder`, Opus reviews |
 | 3 | Postgres schema, Alembic migrations, RLS, job queue with leases, object-store abstraction (MinIO in dev), presigned upload, contract test against `ui/api.ts` | `service/db/*`, `service/queue.py`, `service/storage.py`, `service/main.py`, `tests/` | Invariants 1, 2, 3, 6 and 10 pass in CI | `builder` with `model: "opus"`, then `reviewer` (concurrency, auth) |
