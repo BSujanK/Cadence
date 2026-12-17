@@ -90,7 +90,9 @@ mnli = mnli[mnli.label >= 0].sample(20000, random_state=5)
 names = {0: "entailment", 1: "neutral", 2: "contradiction"}
 train = wanli + [(p, h, names[y]) for p, h, y in zip(mnli.premise, mnli.hypothesis, mnli.label)]
 assert all(y in ORDER for _, _, y in train + wtest + VALID)
-assert not {(p, h) for p, h, _ in train} & {(p, h) for p, h, _ in wtest}, "held-out pairs leak into train"
+held_pairs = {(p, h) for p, h, _ in wtest}
+train = [r for r in train if (r[0], r[1]) not in held_pairs]
+assert not {(p, h) for p, h, _ in train} & held_pairs
 random.shuffle(train)
 print("train", len(train), "held-out", len(wtest), "validation", len(VALID), "smoke", SMOKE, flush=True)
 
