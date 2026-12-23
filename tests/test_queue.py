@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 
 from psycopg.types.json import Jsonb
@@ -177,3 +178,20 @@ def test_job_that_lost_its_last_lease_fails_the_lesson(home, admin):  # noqa: F8
         assert queue.claim(c, "next") is None
     assert job(uid)["state"] == "failed"
     assert (row(uid)["state"], row(uid)["stage"]) == ("failed", queue.FAILED)
+
+
+def test_lease_is_kept_while_the_upload_downloads(home, admin, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(queue, "LEASE", timedelta(seconds=1))
+    monkeypatch.setattr(queue, "RENEW", 0.2)
+    uid = lesson("running")
+    analyzable(uid, admin)
+    finishing_child(monkeypatch)
+    get = data.store.get
+
+    def slow(key, path):
+        time.sleep(2)
+        get(key, path)
+
+    monkeypatch.setattr(data.store, "get", slow)
+    data.process(job(uid), threading.Event())
+    assert (row(uid)["state"], job(uid)["state"]) == ("ready", "done")

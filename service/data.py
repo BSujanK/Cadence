@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -171,12 +172,25 @@ def requeue(job):
         log.warning("requeue_deferred")
 
 
+def heartbeat(job, done):
+    """Renew the lease until done is set, so slow downloads and uploads keep the job."""
+    while not done.wait(queue.RENEW):
+        try:
+            with db(True, job["tenant_id"]) as c:
+                if not queue.renew(c, job):
+                    return
+        except OperationalError:
+            log.warning("renew_deferred")
+
+
 def process(job, stop):
     uid, tenant = job["lesson_id"], job["tenant_id"]
     home = HOME / uid.hex
     prefix = f"{tenant}/{uid}/"
     started = time.monotonic()
     proc = None
+    settled = threading.Event()
+    threading.Thread(target=heartbeat, args=(job, settled), daemon=True).start()
     try:
         with db(tenant=tenant) as c:
             row = c.execute(
@@ -220,21 +234,13 @@ def process(job, stop):
                 proc.stdin.write(hints)
                 proc.stdin.close()
                 last = None
-                swept = renewed = started
+                swept = started
                 while proc.poll() is None:
                     if stop.wait(0.65):
                         requeue(job)
                         return
                     if time.monotonic() - started > 12 * 3600:
                         raise TimeoutError()
-                    if time.monotonic() - renewed >= queue.RENEW:
-                        try:
-                            with db(True, tenant) as c:
-                                if not queue.renew(c, job):
-                                    return
-                            renewed = time.monotonic()
-                        except OperationalError:
-                            log.warning("renew_deferred")
                     lines = (home / "stages").read_text().splitlines()
                     current = lines[-1] if lines else None
                     with db(tenant=tenant) as c:
@@ -313,6 +319,7 @@ def process(job, stop):
                     raise
                 time.sleep(1)
     finally:
+        settled.set()
         if proc and proc.poll() is None:
             terminate(proc)
         shutil.rmtree(home, ignore_errors=True)
