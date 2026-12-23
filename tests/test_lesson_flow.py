@@ -113,6 +113,16 @@ def test_presigned_upload_over_the_limit_is_discarded(client, admin, tmp_path): 
     assert state["state"] == "deleting"
 
 
+def test_a_queued_lesson_already_reports_its_length(client, tmp_path):  # noqa: F811
+    register(client)
+    body = clip(tmp_path / "short.mp4", "color=size=64x64:rate=5", 3)
+    uid = upload(client, body, "short-upload-1").json()["id"]
+    assert listed(client, uid)["duration"] == pytest.approx(3, abs=0.1)
+    presigned, etag = presign(client, body)
+    assert complete(client, presigned, etag, "short-upload-2").status_code == 202
+    assert listed(client, presigned)["duration"] == pytest.approx(3, abs=0.1)
+
+
 def test_failure_from_the_analysis_process_reaches_the_lesson(home):  # noqa: F811
     uid = lesson("running")
     data.process(job(uid), threading.Event())

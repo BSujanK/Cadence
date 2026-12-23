@@ -1038,7 +1038,9 @@ function App() {
   function studio() {
     if (pending) {
       const job = entries.find((e) => e.id === pending);
-      const length = Number(localStorage.getItem("length:" + pending));
+      // The server measures uploads; the browser's own reading covers lessons queued without it.
+      const length =
+        job?.duration || Number(localStorage.getItem("length:" + pending));
       return (
         <section className="box job stack">
           <Strand />

@@ -666,7 +666,7 @@ def listing(owner=_AUTH, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0):
     with db(tenant=owner["tenant"]) as c:
         rows = c.execute(
             """select id::text id,extract(epoch from created)::bigint created,state,progress,stage,profile,
-            failure,report->'duration' duration,report->'voice'->'span' span,report->'rate' rate,report->'visibility' visibility,
+            failure,coalesce(report->'duration',media->'duration') duration,report->'voice'->'span' span,report->'rate' rate,report->'visibility' visibility,
             (select count(*) from replies r where r.lesson_id=l.id) replies,
             (select count(*) from replies r where r.lesson_id=l.id and (r.body->>'clarity')::int>=4) clear,
             (select count(*) from replies r where r.lesson_id=l.id and r.body->>'answer' is not null) attempts,
