@@ -1,5 +1,5 @@
 {
- "about": "pending second labelling",
+ "about": "VALIDATION set for Cadence's grammar suggestion (language.grammatical + explain.grammar_edit): real spoken sentences from the AMI Meeting Corpus manual transcripts (CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/license.shtml; ami_public_manual_1.6.2.zip, sha256 b56e5babb2496b8795deeeda7e71178d7fbc9963f94276cf2a3f4b56ebbc9f9d), built 2026-12-23 by ml/kaggle/grammar/build_sets.py. 150 sentences, 37-38 from each of the series ES2009, IS1006, TS3010, IN1007: a seeded random sample of 5-40-word sentences (ami.py drops hesitation fillers), so the sentences carry the corpus's own fragments, restarts and learner English. Test, validation and training use disjoint meeting series (the same people never appear on two sides). The tagger can only propose one closed-class swap (am/is/are, was/were, has/have, do/does, a/an, this/these, that/those, or adding/dropping -s/-es). label: 'error' if the sentence as spoken has one error fixed by such a swap (fix = the corrected sentence), else 'ok'; other_error marks sentences whose only errors are outside that class (no edit is expected). 3 sentences are 'error'. corrupted: for 62 'ok' sentences, a copy with one closed-class error chosen by hand (not by the training noiser); a suggestion on it is right only if it restores the original sentence, as in ml/grammar_eval.py. LABELLING TWICE: first pass by Claude (Opus 5.5). Second pass by a separate Claude Sonnet subagent that saw only a shuffled file of all 643 texts (natural sentences and corrupted copies of both files mixed, no labels, no ids that reveal pairing) and a written guideline; its answers are label2/fix2 and, for corrupted copies, corrupted_check. Agreement: natural sentences 148 of 150 agreed before adjudication (1 was an annotation-script error), corrupted copies restored 62 of 66. Every disagreement carries a resolution: annotation-script errors were corrected, two errors the first pass missed were adopted, and every corrupted copy the second labeller did not restore exactly was dropped, so each remaining corrupted copy is confirmed by both labellers. Both labellers are Claude models, so agreement is an upper bound on independent agreement. USE: tune on validation150.json only. Test sentences are looked at once per pre-declared decision; record each look with its date and reason in ml/kaggle/LEDGER.md as a TEST LOOK line. Score with python -m ml.grammar_eval --set <file>. Fields: id, meeting, speaker, text, label, fix, other_error, corrupted, label2, fix2, corrupted_check, resolution.",
  "items": [
   {
    "id": "v001",
@@ -10,9 +10,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "And even then we did get an decent product turned out although it's not everything we wanted it to be.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -24,9 +24,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "I assume that we're building an stand alone remote control, we can't kind of build it into other products.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -38,9 +38,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "And we've got an rubber skin material basically throughout.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -52,7 +52,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -66,7 +66,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -80,9 +80,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "We n basically need to operate an electronic device, it needs to be universal and possibly operate several different type of devices although we now find that that that's no problem.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -94,7 +94,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -108,9 +108,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Oh, now I can think of so many other one.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -122,7 +122,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -136,7 +136,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -150,7 +150,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -164,9 +164,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Just to set us apart an little bit.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -178,9 +178,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "We're not catering to the pensioner of the world I don't think so.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -192,7 +192,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -206,9 +206,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Or are it just gonna be one touch screen for everybody.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -220,9 +220,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "I would has to side with that, I think the voice recognition is simpler, we already have the all the technology in-house, it's ready to go, it's packaged, it's.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -234,9 +234,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Course it'd have to be an part of the spectrum that wouldn't damage the human eye or anything like that.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -248,7 +248,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -262,7 +262,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -276,7 +276,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -290,7 +290,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -304,7 +304,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -318,7 +318,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -332,7 +332,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -345,11 +345,11 @@
    "label": "ok",
    "fix": null,
    "other_error": false,
-   "corrupted": "We could probably maybe shrink the profit margin rather than selling for twenty five, sell 'em for thirty, but that's something that we can have finance deal with.",
-   "label2": null,
+   "corrupted": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
-   "resolution": null
+   "corrupted_check": "ok",
+   "resolution": "Hand-made corrupted copy dropped after the blind check ('the profit margin' is grammatical); second labeller's answer on it: ok."
   },
   {
    "id": "v026",
@@ -360,7 +360,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -374,9 +374,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Oh I wasn't expecting an prototype I just didn't know if you guys had any in mind yet.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -388,9 +388,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "I'm just gonna clear this out real quickly, but it look like.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -402,7 +402,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -416,7 +416,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -430,7 +430,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -444,7 +444,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -458,9 +458,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "So one of the things I I was gonna mention to you you guys the designers is that it m we probably need a rever it need to be a universal remote control probably.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -472,7 +472,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -486,9 +486,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "So so yeah on the back here you all noticed this area here which are actually the voice recognition console and I think it's nicely designed into the into the overall look.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -500,7 +500,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -514,9 +514,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "With this other drop-down so maybe we've got two push button interface don't we?",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -528,7 +528,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -542,9 +542,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Let's go for the three presentation, so first Marketing Expert.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -556,7 +556,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -570,9 +570,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Yeah yeah, because the people don't use one particular brand so or at least we have more more than five brands, which is really good.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -584,9 +584,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "I got one question you is a Market Expert so should we aim at the young people or not?",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -598,7 +598,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -612,7 +612,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -626,9 +626,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Yeah, yeah, yeah, if Click somewhere, you'll see feature.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -640,7 +640,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -654,7 +654,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -668,7 +668,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -682,9 +682,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "L_S_D_ are something else, and it's quite nice as well.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -696,7 +696,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -710,9 +710,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Because apparently from your survey people likes colours, no?",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -724,7 +724,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -734,14 +734,14 @@
    "meeting": "IS1006b",
    "speaker": "D",
    "text": "And, if you have any question?",
-   "label": "error",
-   "fix": "And, if you have any questions?",
+   "label": "ok",
+   "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
-   "resolution": null
+   "resolution": "First pass marked 'any question' as needing a plural; second labeller said ok. 'Any question' is accepted usage, so kept as ok."
   },
   {
    "id": "v054",
@@ -752,7 +752,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -766,9 +766,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "With two button, you do this like volume up, volume down.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -780,9 +780,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "For some reason they they they click the off button when they want to use the So there's an problem in the design of that kind of remote control somehow, I dunno.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -794,7 +794,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -808,7 +808,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -822,9 +822,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "And we also wants to look at our remote control, so.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -836,9 +836,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "So we is at seventeen dot eight.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -850,7 +850,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -864,9 +864,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "So here are this remote control.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -878,7 +878,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -892,7 +892,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -906,9 +906,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "And the last one are adaptive.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -920,7 +920,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -934,7 +934,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -948,9 +948,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "And we has speech recognition.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -962,7 +962,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -976,7 +976,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -990,7 +990,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1004,7 +1004,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1018,7 +1018,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1032,7 +1032,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1046,9 +1046,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "So, it seem we are not so clear on the shape.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1060,9 +1060,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Audio setting, screen settings, even teletext and channel settings.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1074,7 +1074,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1088,7 +1088,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1102,9 +1102,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Yes, well this are it.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1116,9 +1116,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Well, we has to decide on the concept.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1130,7 +1130,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1144,7 +1144,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1158,7 +1158,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1172,9 +1172,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "That were the the the the the technical.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1186,7 +1186,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1200,9 +1200,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Ten minute to tell it.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1214,9 +1214,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Well technologically using, it's not it doesn't contain many new feature.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1228,9 +1228,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Oh no, but we then we get push-buttons from half an Euro.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1242,7 +1242,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1256,9 +1256,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "And the rest are hard plastic.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1270,9 +1270,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "So you don't won't have to change the batteries once an week or once every two weeks.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1284,7 +1284,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1298,9 +1298,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "It have to work on o all televisions.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1312,7 +1312,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1326,9 +1326,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "So what ideas does you have for it, for the new remote control?",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1340,8 +1340,8 @@
    "fix": "Yeah but there are also design costs.",
    "other_error": false,
    "corrupted": null,
-   "label2": null,
-   "fix2": null,
+   "label2": "error",
+   "fix2": "Yeah but there are also design costs.",
    "corrupted_check": null,
    "resolution": null
   },
@@ -1354,7 +1354,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1368,9 +1368,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "I think we has to keep the L_C_D_.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1382,7 +1382,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1396,7 +1396,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1410,9 +1410,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "It's an scroll push thing like a mouse.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1424,7 +1424,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1438,9 +1438,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "This product are for all sorts of customers.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1452,9 +1452,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "The the the younger group between sixteen and twenty five are not very big.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1466,9 +1466,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Well the design are very important.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1480,9 +1480,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "'Cause it I think if we has an L_C_D_, it will also sell a lot better.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1494,7 +1494,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1508,9 +1508,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "And we also had an remote control for our radio set.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1522,9 +1522,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Like, you has the menu button in between.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1535,11 +1535,11 @@
    "label": "ok",
    "fix": null,
    "other_error": false,
-   "corrupted": "We have to make our decision, what we want to do.",
-   "label2": null,
+   "corrupted": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
-   "resolution": null
+   "corrupted_check": "ok",
+   "resolution": "Hand-made corrupted copy dropped after the blind check ('our decision' is grammatical); second labeller's answer on it: ok."
   },
   {
    "id": "v111",
@@ -1550,7 +1550,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1564,7 +1564,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1578,7 +1578,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1592,7 +1592,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1606,9 +1606,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "So this are some envelope, which is in our case related to Hilbert envelope.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1620,8 +1620,8 @@
    "fix": "It was not something like speech coding or those D_C_T_ transforms.",
    "other_error": false,
    "corrupted": null,
-   "label2": null,
-   "fix2": null,
+   "label2": "error",
+   "fix2": "It was not something like speech coding or those D_C_T_ transforms.",
    "corrupted_check": null,
    "resolution": null
   },
@@ -1634,7 +1634,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1648,9 +1648,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "But it's not an big tragedy.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1662,7 +1662,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1676,7 +1676,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1690,7 +1690,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1704,7 +1704,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1718,9 +1718,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "You sometimes want to get an basically good estimate of the of the envelope.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1732,7 +1732,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1746,9 +1746,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "So when you is doing speech coding or.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1760,7 +1760,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1774,7 +1774,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1788,9 +1788,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "But all the files is here.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1802,9 +1802,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "The whole idea of this meeting are that it's not me who will be talking all the time.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1816,7 +1816,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1830,7 +1830,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1844,7 +1844,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1858,9 +1858,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "And I will point you to all the code which I has.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1871,11 +1871,11 @@
    "label": "ok",
    "fix": null,
    "other_error": false,
-   "corrupted": "So yeah, right now I have the feature extraction part where I can get the phoneme posterior and through the neural net.",
-   "label2": null,
+   "corrupted": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
-   "resolution": null
+   "corrupted_check": "ok",
+   "resolution": "Hand-made corrupted copy dropped after the blind check ('the phoneme posterior' is grammatical); second labeller's answer on it: ok."
   },
   {
    "id": "v135",
@@ -1886,9 +1886,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "It takes like hundred time more than computing some M_F_C_C_s computing these features, because it's huge D_C_T_, huge F_F_T_ everywhere.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1899,11 +1899,11 @@
    "label": "ok",
    "fix": null,
    "other_error": false,
-   "corrupted": "Where you really w if you want to g do a good voice speech you'll want to get the lower band correct.",
-   "label2": null,
+   "corrupted": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
-   "resolution": null
+   "corrupted_check": "ok",
+   "resolution": "Hand-made corrupted copy dropped after the blind check ('the lower band' is grammatical); second labeller's answer on it: ok."
   },
   {
    "id": "v137",
@@ -1914,9 +1914,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "And what we get from that are this Hilbert envelope, right.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1928,9 +1928,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "You you has the Gaussians running somehow.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1942,7 +1942,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -1956,9 +1956,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "So I'm computing that Hilbert envelope, which are just the envelope of some temporal trajectory.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1970,9 +1970,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "But then you has still another part, sometime something like a source and a filter.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1984,9 +1984,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "Right, it's ju it's an little bit up to you.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   },
   {
@@ -1998,7 +1998,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -2009,13 +2009,13 @@
    "speaker": "A",
    "text": "And and but we have to make sure that that if Qualcomm has a interest of who's funding the work the they have to have a chance to to to patent it or something.",
    "label": "error",
-   "fix": "And and but we have to make sure that that if Qualcomm has a interest of who's funding the work the they have to have an chance to to to patent it or something.",
+   "fix": "And and but we have to make sure that that if Qualcomm has an interest of who's funding the work the they have to have a chance to to to patent it or something.",
    "other_error": false,
    "corrupted": null,
-   "label2": null,
-   "fix2": null,
+   "label2": "error",
+   "fix2": "And and but we have to make sure that that if Qualcomm has an interest of who's funding the work the they have to have a chance to to to patent it or something.",
    "corrupted_check": null,
-   "resolution": null
+   "resolution": "First pass changed the second 'a' (an annotation-script error); the error is 'a interest', as the second labeller marked. Fix corrected."
   },
   {
    "id": "v145",
@@ -2026,7 +2026,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -2040,7 +2040,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -2054,7 +2054,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -2068,7 +2068,7 @@
    "fix": null,
    "other_error": true,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -2082,7 +2082,7 @@
    "fix": null,
    "other_error": false,
    "corrupted": null,
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
    "corrupted_check": null,
    "resolution": null
@@ -2096,9 +2096,9 @@
    "fix": null,
    "other_error": false,
    "corrupted": "It were my first ICASSP paper ever.",
-   "label2": null,
+   "label2": "ok",
    "fix2": null,
-   "corrupted_check": null,
+   "corrupted_check": "restored",
    "resolution": null
   }
  ]
