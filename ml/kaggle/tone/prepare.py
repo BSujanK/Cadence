@@ -3,9 +3,11 @@
 Usage: python ml/kaggle/tone/prepare.py work/kaggle/out/cadence-tone-gen/tone/comments.json
 Keeps the comments whose Gemma self-check agreed with the intended tone, drops any comment that is an exact or
 near duplicate of a test or validation comment, asserts that none remain, and writes
-ml/kaggle/data/tone_synth.json as [[text, label], ...].
+ml/kaggle/data/tone_synth.json as [[text, label], ...] and tone_test_hashes.json (sha1 of each normalised
+test comment).
 """
 
+import hashlib
 import json
 import sys
 from difflib import SequenceMatcher
@@ -13,6 +15,8 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 OUT = HERE.parent / "data" / "tone_synth.json"
+# The training kernel checks DynaSent against the test comments by hash, so the test text stays out of it.
+HASHES = HERE.parent / "data" / "tone_test_hashes.json"
 
 
 def norm(text):
@@ -59,6 +63,8 @@ if __name__ == "__main__":
     clean = [r for k, r in enumerate(kept) if k not in dup]
     assert not duplicates([norm(r["text"]) for r in clean], held), "near duplicate of a test or validation comment"
     OUT.write_text(json.dumps([[r["text"], r["intended"]] for r in clean], ensure_ascii=False), encoding="utf8")
+    test = json.loads((HERE / "test300.json").read_text(encoding="utf8"))["comments"]
+    HASHES.write_text(json.dumps(sorted(hashlib.sha1(norm(c["text"]).encode()).hexdigest() for c in test)))
     counts = {lab: sum(r["intended"] == lab for r in clean) for lab in ("positive", "negative", "neutral")}
     print(f"generated {len(rows)}, self-check kept {len(kept)}, near duplicates dropped {len(dup)}, "
           f"written {len(clean)} {counts}, {OUT.stat().st_size} bytes")
