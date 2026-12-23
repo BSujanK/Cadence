@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import sqlite3
 import subprocess
 import sys
@@ -358,7 +359,7 @@ def voice_cards(track, median, start=5.0):
         track=track,
         median=median,
     )
-    return [c for c in cards(d) if c["title"].startswith("Listen to how you said")]
+    return [c for c in cards(d) if "Your voice sounded much" in c["why"]]
 
 
 def track_with(before, around):
@@ -393,6 +394,79 @@ def test_card_ids_are_unique():
     replies = [{"term": "", "phrase": "", "answer": "B", "clarity": 5}]
     ids = [c["id"] for c in cards(d, replies)]
     assert len(ids) == len(set(ids)) and len(ids) > 1
+
+
+def about(got, term):
+    return [c for c in got if c["term"] == term]
+
+
+def quiet_on(text):
+    """A term said at a flat pitch with a hand in view: Voice and Gesture evidence."""
+    return report(
+        [seg(5, 9, text)],
+        track=[150.0] * 100,
+        median=150,
+        visible=[1] * 100,
+        motion=[0.0] * 100,
+    )
+
+
+def ask(term):
+    return {"term": term, "phrase": "", "answer": None, "clarity": 3}
+
+
+def test_term_defined_nearby_gets_a_language_card_only_when_asked_about():
+    d = report([seg(0, 3, "Velocity means speed with a direction")])
+    assert not about(cards(d), "velocity")
+    assert [c["kind"] for c in about(cards(d, [ask("velocity")]), "velocity")] == [
+        "Language"
+    ]
+
+
+def test_observations_about_one_term_share_one_language_card():
+    [card] = about(cards(quiet_on("velocity changes quickly here")), "velocity")
+    assert card["id"] == "Language-5.00-velocity" and card["t"] == 5
+    assert "definition near this word" in card["why"]
+    assert "same pitch" in card["why"] and "hand was visible" in card["why"]
+    assert "Say, “Velocity means" in card["action"]
+    assert "Point to one example" in card["action"]
+
+
+def test_votes_on_a_merged_card_do_not_change_its_id():
+    d = coach.enrich(quiet_on("velocity is like a speedometer"), PROFILE)
+    [before] = about(coach.plan(d, PROFILE, [], {}), "velocity")
+    [after] = about(coach.plan(d, PROFILE, [], {"Voice": (0, 20)}), "velocity")
+    assert before["id"] == after["id"] == "Voice-5.00-velocity"
+    assert after["rank"] < before["rank"]
+
+
+@pytest.mark.parametrize(("uses", "expected"), [(1, 0), (2, 1)])
+def test_suffix_candidate_needs_to_be_used_twice(uses, expected):
+    d = report([seg(0, 3, "evaporation " * uses)])
+    assert len(about(cards(d), "evaporation")) == expected
+
+
+def test_only_the_five_highest_ranked_cards_are_marked_top():
+    words = [
+        "velocity",
+        "inertia",
+        "momentum",
+        "frequency",
+        "refraction",
+        "gravity",
+        "cohesion",
+    ]
+    got = cards(report([seg(i * 20, i * 20 + 3, w) for i, w in enumerate(words)]))
+    assert len(got) > 5
+    assert [c["rank"] for c in got] == sorted((c["rank"] for c in got), reverse=True)
+    assert [c["top"] for c in got] == [True] * 5 + [False] * (len(got) - 5)
+
+
+def test_card_copy_speaks_as_we():
+    got = cards(quiet_on("velocity changes quickly here"))
+    copy = " ".join(c[k] for c in got for k in ("title", "why", "action"))
+    assert "We couldn’t find" in copy and "We couldn’t spot" in copy
+    assert not re.search(r"\bI\b", copy)
 
 
 def busy_db(monkeypatch, writes=True):
