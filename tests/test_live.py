@@ -1,6 +1,5 @@
 import asyncio
 import socket
-import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -9,6 +8,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 import uvicorn
+from psycopg import OperationalError
 from uvicorn.server import ServerState
 
 from service import data, live, main
@@ -224,15 +224,15 @@ def test_import_that_fails_to_commit_does_not_count_toward_the_room(
     uid, _ = room
 
     @contextmanager
-    def commit_fails(write=False):
-        with data.db(write) as c:
+    def commit_fails(write=False, tenant=None):
+        with data.db(write, tenant) as c:
             yield c
         if write:
-            raise sqlite3.OperationalError("database is locked")
+            raise OperationalError("the server closed the connection")
 
     monkeypatch.setattr(main, "db", commit_fails)
     url = "/api/lesson/" + uid + "/responses"
-    with pytest.raises(sqlite3.OperationalError):
+    with pytest.raises(OperationalError):
         client.post(url, json={"rev": 1, "items": [dict(reply(0), id="import-0")]})
     assert live.current.sent == 0
 

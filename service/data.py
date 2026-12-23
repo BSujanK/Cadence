@@ -1,21 +1,35 @@
+import io
 import json
 import logging
 import os
 import re
+import secrets
 import shutil
-import sqlite3
+import socket
 import subprocess
 import sys
+import threading
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from botocore.exceptions import BotoCoreError, ClientError
+from psycopg import OperationalError
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+
+from . import queue, storage
 from .coach import enrich
 from .text import ROOT
 
 HOME = Path(os.environ.get("CADENCE_HOME", ROOT / "state")).resolve()
+URL = os.environ.get("CADENCE_DATABASE_URL", "")
 log = logging.getLogger("cadence")
 SWEEP = 3
+pool = None
+store = None
 
 
 def now():
@@ -23,80 +37,101 @@ def now():
 
 
 @contextmanager
-def db(write=False):
-    conn = sqlite3.connect(HOME / "store.sqlite", timeout=12, isolation_level=None)
-    conn.row_factory = sqlite3.Row
+def db(write=False, tenant=None):
+    """One transaction. Row-level security shows only tenant's rows, and none without one."""
+    with pool.connection() as conn:
+        conn.read_only = not write
+        with conn.transaction():
+            if tenant:
+                conn.execute(
+                    "select set_config('cadence.tenant',%s,true)", (str(tenant),)
+                )
+            yield conn
+
+
+def is_id(value):
+    """Only the canonical form, since Postgres rejects some spellings Python accepts."""
     try:
-        conn.execute("pragma foreign_keys=ON")
-        conn.execute("begin immediate" if write else "begin")
-        yield conn
-        conn.commit()
-    except BaseException:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+        return str(uuid.UUID(value)) == value
+    except ValueError:
+        return False
+
+
+def scratch(path):
+    return (
+        re.fullmatch("[0-9a-f]{32}", path.name)
+        and path.is_dir()
+        and not path.is_symlink()
+        and (path / ".cadence").exists()
+        and path.resolve().parent == HOME
+    )
 
 
 def init():
-    HOME.mkdir(exist_ok=True, parents=True)
-    with db(True) as c:
-        c.executescript("""
-        PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS teachers(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE COLLATE NOCASE,hashed TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS sessions(digest TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES teachers(id) ON DELETE CASCADE,expires INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS lessons(id TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES teachers(id),request TEXT NOT NULL,
-          created INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('queued','running','ready','failed','deleting')),
-          progress INTEGER NOT NULL DEFAULT 0 CHECK(progress between 0 and 100), stage TEXT NOT NULL,profile TEXT NOT NULL,report TEXT,
-          rev INTEGER NOT NULL DEFAULT 1,attempt INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,request));
-        CREATE INDEX IF NOT EXISTS owner_created ON lessons(owner,created DESC);
-        CREATE TABLE IF NOT EXISTS replies(lesson TEXT NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,id TEXT NOT NULL,
-          body TEXT NOT NULL,PRIMARY KEY(lesson,id));
-        CREATE TABLE IF NOT EXISTS votes(lesson TEXT NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
-          item TEXT NOT NULL,kind TEXT NOT NULL,value INTEGER NOT NULL CHECK(value IN (-1,1)),PRIMARY KEY(lesson,item));
-        CREATE TABLE IF NOT EXISTS explanations(
-          lesson TEXT NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
-          position INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(lesson,position));
-        PRAGMA user_version=2;
-        """)
-        c.execute(
-            "update lessons set state=case when attempt>=3 then 'failed' else 'queued' end,stage='Interrupted',progress=0 where state='running'"
+    global pool, store
+    if not URL.startswith("postgresql://"):
+        raise RuntimeError(
+            "Set CADENCE_DATABASE_URL to the app role's postgresql:// URL."
         )
-        c.execute("delete from sessions where expires<=?", (now(),))
-        ids = {r[0] for r in c.execute("select id from lessons")}
+    HOME.mkdir(exist_ok=True, parents=True)
+    if pool is None:
+        pool = ConnectionPool(
+            URL,
+            min_size=1,
+            max_size=16,
+            kwargs={"row_factory": dict_row},
+            check=ConnectionPool.check_connection,
+            open=True,
+        )
+    store = storage.backend(HOME)
+    with db() as c:
+        c.execute("select 1")
+    # service.lock allows one service per HOME, so scratch folders here are from a stopped run.
     for path in HOME.iterdir():
-        if (
-            path.name not in ids
-            and re.fullmatch("[0-9a-f]{32}", path.name)
-            and path.is_dir()
-            and not path.is_symlink()
-            and (path / ".cadence").exists()
-            and path.resolve().parent == HOME
-        ):
+        if scratch(path):
             shutil.rmtree(path, ignore_errors=True)
 
 
-def cleanup(uid):
-    if not re.fullmatch("[0-9a-f]{32}", uid):
-        raise ValueError()
-    folder = HOME / uid
+def close():
+    global pool
+    if pool:
+        pool.close()
+        pool = None
+
+
+def cleanup(target):
+    uid, tenant, media = target["id"], target["tenant"], target["media"]
+    if "multipart" in media:
+        store.abort(media["upload"], media["multipart"])
+    store.delete_prefix(f"{tenant}/{uid}/")
+    folder = HOME / uid.hex
     if folder.exists():
         if folder.is_symlink() or folder.resolve().parent != HOME:
             raise ValueError()
         shutil.rmtree(folder)
-    with db(True) as c:
-        c.execute("delete from lessons where id=? and state='deleting'", (uid,))
+    with db(True, tenant) as c:
+        c.execute("delete from lessons where id=%s and state='deleting'", (uid,))
+
+
+def drop_raw(target):
+    store.delete(target["media"]["upload"])
+    with db(True, target["tenant"]) as c:
+        c.execute(
+            "update lessons set media=media-'upload' where id=%s", (target["id"],)
+        )
 
 
 def sweep():
-    with db() as c:
-        deleting = [
-            r[0] for r in c.execute("select id from lessons where state='deleting'")
-        ]
-    for uid in deleting:
+    try:
+        with db(True) as c:
+            targets = c.execute("select * from cadence_sweep()").fetchall()
+    except OperationalError:
+        log.warning("delete_pending")
+        return
+    for target in targets:
         try:
-            cleanup(uid)
-        except (OSError, ValueError, sqlite3.OperationalError):
+            (drop_raw if target["raw"] else cleanup)(target)
+        except (OSError, ValueError, OperationalError, BotoCoreError, ClientError):
             log.warning("delete_pending")
 
 
@@ -122,82 +157,164 @@ def terminate(proc):
     proc.wait(timeout=10)
 
 
-def process(row, stop):
-    uid = row["id"]
-    home = HOME / uid
-    profile = json.loads(row["profile"])
-    started = time.monotonic()
-    swept = started
-    proc = None
+def requeue(job):
     try:
-        with open(home / "stages", "w", encoding="utf8") as stdout:
-            proc = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-u",
-                    "-m",
-                    "service.signals",
-                    str(home),
-                    profile["region"],
-                ],
-                stdout=stdout,
-                stderr=subprocess.DEVNULL,
-                stdin=subprocess.PIPE,
-                cwd=ROOT,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            terms = [
-                line.partition("=")[0].strip()
-                for line in profile.get("glossary", "").splitlines()
-            ]
-            hints = " ".join(terms)[:300].encode("utf8")[:900]
-            proc.stdin.write(hints)
-            proc.stdin.close()
-            last = None
-            while proc.poll() is None:
-                if stop.wait(0.65):
-                    try:
-                        with db(True) as c:
-                            c.execute(
-                                "update lessons set state='queued',stage='Queued',progress=0,attempt=max(attempt-1,0) where id=? and state='running'",
-                                (uid,),
-                            )
-                    except sqlite3.OperationalError:
-                        log.warning("requeue_deferred")
+        with db(True, job["tenant_id"]) as c:
+            if queue.hold(c, job):
+                c.execute(
+                    "update lessons set state='queued',stage='Queued',progress=0,attempt=greatest(attempt-1,0) where id=%s and state='running'",
+                    (job["lesson_id"],),
+                )
+                queue.release(c, job)
+    except OperationalError:
+        log.warning("requeue_deferred")
+
+
+def holding(job):
+    with db(True, job["tenant_id"]) as c:
+        return queue.hold(c, job)
+
+
+def abandon(job):
+    """After the lease is lost: a deleted lesson's sweep may already be done, so remove what we wrote."""
+    uid, tenant = job["lesson_id"], job["tenant_id"]
+    with db(tenant=tenant) as c:
+        r = c.execute("select state from lessons where id=%s", (uid,)).fetchone()
+    if not r or r["state"] == "deleting":
+        store.delete_prefix(f"{tenant}/{uid}/")
+
+
+def heartbeat(job, done):
+    """Renew the lease until done is set, so slow downloads and uploads keep the job."""
+    while not done.wait(queue.RENEW):
+        try:
+            with db(True, job["tenant_id"]) as c:
+                if not queue.renew(c, job):
                     return
-                if time.monotonic() - started > 12 * 3600:
-                    raise TimeoutError()
-                lines = (home / "stages").read_text().splitlines()
-                current = lines[-1] if lines else None
-                with db() as c:
-                    if not c.execute(
-                        "select 1 from lessons where id=? and state='running'", (uid,)
-                    ).fetchone():
+        except OperationalError:
+            log.warning("renew_deferred")
+
+
+def process(job, stop):
+    uid, tenant = job["lesson_id"], job["tenant_id"]
+    home = HOME / uid.hex
+    prefix = f"{tenant}/{uid}/"
+    started = time.monotonic()
+    proc = None
+    settled = threading.Event()
+    threading.Thread(target=heartbeat, args=(job, settled), daemon=True).start()
+    try:
+        with db(tenant=tenant) as c:
+            row = c.execute(
+                "select profile,media from lessons where id=%s", (uid,)
+            ).fetchone()
+            done = c.execute(
+                "select output_key from stage_results where lesson_id=%s and stage='analyze'",
+                (uid,),
+            ).fetchone()
+        if not row:
+            return
+        profile = row["profile"]
+        # A retried job reuses a finished stage; only its stage_results row marks it done.
+        if done:
+            result = json.loads(store.read(done["output_key"]))
+        else:
+            home.mkdir(exist_ok=True)
+            (home / ".cadence").touch()
+            store.get(row["media"]["upload"], home / "input")
+            with open(home / "stages", "w", encoding="utf8") as stdout:
+                proc = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-u",
+                        "-m",
+                        "service.signals",
+                        str(home),
+                        profile["region"],
+                    ],
+                    stdout=stdout,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.PIPE,
+                    cwd=ROOT,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                terms = [
+                    line.partition("=")[0].strip()
+                    for line in profile.get("glossary", "").splitlines()
+                ]
+                hints = " ".join(terms)[:300].encode("utf8")[:900]
+                proc.stdin.write(hints)
+                proc.stdin.close()
+                last = None
+                swept = started
+                while proc.poll() is None:
+                    if stop.wait(0.65):
+                        requeue(job)
                         return
-                if time.monotonic() - swept >= SWEEP:
-                    sweep()
-                    swept = time.monotonic()
-                if current and current != last:
-                    try:
-                        stage, n = json.loads(current)
-                    except ValueError:
-                        continue
-                    with db(True) as c:
-                        c.execute(
-                            "update lessons set progress=?,stage=? where id=? and state='running'",
-                            (n, stage, uid),
-                        )
-                    last = current
-        if proc.returncode:
-            raise RuntimeError()
-        report = json.loads((home / "result.tmp").read_text(encoding="utf8"))
-        report = enrich(report, profile)
-        with db(True) as c:
-            c.execute(
-                "update lessons set report=?,progress=100,state='ready',stage='Ready' where id=? and state='running'",
-                (json.dumps(report), uid),
-            )
-        (home / "input").unlink(missing_ok=True)
+                    if time.monotonic() - started > 12 * 3600:
+                        raise TimeoutError()
+                    lines = (home / "stages").read_text().splitlines()
+                    current = lines[-1] if lines else None
+                    with db(tenant=tenant) as c:
+                        if not c.execute(
+                            "select 1 from jobs j join lessons l on l.id=j.lesson_id where j.id=%s and j.worker=%s and j.state='running' and j.lease_until>now() and l.state='running'",
+                            (job["id"], job["worker"]),
+                        ).fetchone():
+                            return
+                    if time.monotonic() - swept >= SWEEP:
+                        sweep()
+                        swept = time.monotonic()
+                    if current and current != last:
+                        try:
+                            stage, n = json.loads(current)
+                        except ValueError:
+                            continue
+                        with db(True, tenant) as c:
+                            if queue.hold(c, job):
+                                c.execute(
+                                    "update lessons set progress=%s,stage=%s where id=%s and state='running'",
+                                    (n, stage, uid),
+                                )
+                        last = current
+            if proc.returncode:
+                raise RuntimeError()
+            result = json.loads((home / "result.tmp").read_text(encoding="utf8"))
+            play, output = prefix + "play.mp4", prefix + "stages/analyze.json"
+            if not holding(job):
+                return abandon(job)
+            with open(home / "play.mp4", "rb") as f:
+                store.put(play, f)
+            store.put(output, io.BytesIO(json.dumps(result).encode("utf8")))
+            with db(True, tenant) as c:
+                kept = queue.hold(c, job)
+                if kept:
+                    c.execute(
+                        "insert into stage_results(lesson_id,tenant_id,stage,model,output_key,duration_ms) values(%s,%s,'analyze',%s,%s,%s) on conflict do nothing",
+                        (
+                            uid,
+                            tenant,
+                            result.get("speech", {}).get("model", ""),
+                            output,
+                            int(1000 * (time.monotonic() - started)),
+                        ),
+                    )
+                    c.execute(
+                        "update lessons set media=media||%s where id=%s",
+                        (Jsonb({"play": play}), uid),
+                    )
+            if not kept:
+                return abandon(job)
+        report = enrich(result, profile)
+        with db(True, tenant) as c:
+            kept = queue.hold(c, job)
+            if kept:
+                c.execute(
+                    "update lessons set report=%s,progress=100,state='ready',stage='Ready' where id=%s and state='running'",
+                    (Jsonb(report), uid),
+                )
+                queue.finish(c, job, "done")
+        if not kept:
+            return abandon(job)
         log.info(
             "analysis_complete elapsed=%.2f alerts=%d",
             time.monotonic() - started,
@@ -207,37 +324,34 @@ def process(row, stop):
         log.warning("analysis_error type=%s", type(e).__name__)
         for tries in range(3):
             try:
-                with db(True) as c:
-                    c.execute(
-                        "update lessons set state='failed',stage='We could not finish. Check that the video plays, then try again.' where id=? and state='running'",
-                        (uid,),
-                    )
+                with db(True, tenant) as c:
+                    if queue.hold(c, job):
+                        c.execute(
+                            "update lessons set state='failed',stage=%s where id=%s and state='running'",
+                            (queue.FAILED, uid),
+                        )
+                        queue.finish(c, job, "failed", type(e).__name__)
                 break
-            except sqlite3.OperationalError:
+            except OperationalError:
                 if tries == 2:
                     raise
                 time.sleep(1)
     finally:
+        settled.set()
         if proc and proc.poll() is None:
             terminate(proc)
-        (home / "result.tmp").unlink(missing_ok=True)
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def worker(stop):
+    me = f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(3)}"
     while not stop.is_set():
         try:
             sweep()
             with db(True) as c:
-                row = c.execute(
-                    "select * from lessons where state='queued' order by created,id limit 1"
-                ).fetchone()
-                if row:
-                    c.execute(
-                        "update lessons set state='running',stage='Starting',attempt=attempt+1 where id=?",
-                        (row["id"],),
-                    )
-            if row:
-                process(row, stop)
+                job = queue.claim(c, me)
+            if job:
+                process(job, stop)
             else:
                 stop.wait(1)
         except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries

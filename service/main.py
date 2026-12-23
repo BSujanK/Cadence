@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from collections import deque
 from contextlib import asynccontextmanager
 from functools import lru_cache
@@ -29,10 +30,18 @@ from fastapi import (
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from psycopg.types.json import Jsonb
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import data, explain, live
+from . import data, explain, live, queue, storage
 from .coach import LEXICON, enrich, plan
 from .data import db, now
 from .text import ROOT, sentiment
@@ -44,13 +53,14 @@ attempts = deque()
 failures = {}
 guard = threading.Lock()
 CAP = 2 * 1024**3
+PART = 8 * 1024**2
 NO_SPACE = "Free up space for the video plus another 4 GB on this computer."
 FAILS_PER_NAME = 10
 FAILS_TOTAL = 100
 
 
 def digest(x):
-    return hashlib.sha256(x.encode()).hexdigest()
+    return hashlib.sha256(x.encode()).digest()
 
 
 def fail(n, msg):
@@ -119,6 +129,7 @@ async def lifespan(app):
         live.close()
         stop.set()
         w.join(timeout=12)
+        data.close()
         handle.close()
 
 
@@ -174,7 +185,9 @@ async def boundaries(request, call_next):
             "X-Request-ID": rid,
             "Cross-Origin-Resource-Policy": "same-origin",
             "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
-            "Content-Security-Policy": "default-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "Content-Security-Policy": "default-src 'self'; font-src 'self' data:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; media-src 'self' blob: "
+            + data.store.origin
+            + "; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         }
     )
     logger.info(
@@ -256,30 +269,57 @@ class Vote(Base):
     value: Literal[-1, 0, 1]
 
 
+class NewUpload(Base):
+    bytes: int = Field(ge=12, le=CAP)
+    type: Literal["video/mp4", "video/quicktime", "video/webm", "video/x-matroska"]
+
+
+class Part(Base):
+    n: int = Field(ge=1, le=10000)
+    etag: str = Field(min_length=1, max_length=80)
+
+
+PARTS = TypeAdapter(Annotated[list[Part], Field(min_length=1, max_length=10000)])
+
+
 def session(request: Request):
     with db() as c:
-        row = c.execute(
-            "select teachers.* from sessions join teachers on teachers.id=sessions.owner where digest=? and expires>?",
-            (digest(token(request)), now()),
+        return c.execute(
+            "select * from cadence_session(%s)", (digest(token(request)),)
         ).fetchone()
-    return row
 
 
 def auth(request: Request):
     person = session(request)
     if not person:
         fail(401, "Sign in to your private workspace.")
-    return person["id"]
+    return person
 
 
 def lesson(c, uid, owner):
+    if not data.is_id(uid):
+        fail(404, "Lesson unavailable.")
+    # Write transactions lock the row, so a rev check and the update after it cannot interleave.
     r = c.execute(
-        "select * from lessons where id=? and owner=? and state!='deleting'",
-        (uid, owner),
+        "select * from lessons where id=%s and owner_id=%s and state not in ('deleting','uploading')"
+        + ("" if c.read_only else " for update"),
+        (uid, owner["id"]),
     ).fetchone()
     if not r:
         fail(404, "Lesson unavailable.")
     return r
+
+
+def pending(c, upload, owner):
+    if not data.is_id(upload):
+        fail(404, "Upload unavailable.")
+    r = c.execute(
+        "select media from lessons where id=%s and owner_id=%s and state='uploading' and media ? 'multipart'",
+        (upload, owner["id"]),
+    ).fetchone()
+    if not r:
+        fail(404, "Upload unavailable.")
+    return r["media"]
 
 
 @app.get("/api/session")
@@ -300,31 +340,36 @@ def login(body: Login, request: Request):
             fail(429, "Wait a minute before trying again.")
         if not body.create:
             reserve(name, stamp)
-    with db() as c:
-        r = c.execute("select * from teachers where name=?", (body.name,)).fetchone()
     if body.create:
         hashed = ph.hash(body.password)
-        owner = secrets.token_hex(16)
-        with db(True) as c:
+        owner, tenant = uuid.uuid4(), uuid.uuid4()
+        # A solo teacher is a tenant of one; a taken name rolls the new tenant back.
+        with db(True, tenant) as c:
+            c.execute("insert into tenants(id,name) values(%s,%s)", (tenant, body.name))
             if not c.execute(
-                "insert or ignore into teachers values(?,?,?)",
-                (owner, body.name, hashed),
+                "insert into users(id,tenant_id,issuer,subject,name,secret,role) values(%s,%s,'local',%s,%s,%s,'admin') on conflict (issuer,subject) do nothing",
+                (owner, tenant, name, body.name, hashed),
             ).rowcount:
                 fail(409, "That username is taken. Try another one.")
     else:
+        with db() as c:
+            r = c.execute(
+                "select * from cadence_local_user(%s)", (body.name,)
+            ).fetchone()
         try:
             if not r:
                 ph.hash(body.password)
                 fail(401, "Check your username and password.")
-            ph.verify(r["hashed"], body.password)
-            owner = r["id"]
+            ph.verify(r["secret"], body.password)
+            owner, tenant = r["id"], r["tenant"]
             release(name, stamp)
         except VerificationError:
             fail(401, "Check your username and password.")
     secret = secrets.token_urlsafe(32)
-    with db(True) as c:
+    with db(True, tenant) as c:
         c.execute(
-            "insert into sessions values(?,?,?)", (digest(secret), owner, now() + 43200)
+            "insert into sessions(digest,user_id,tenant_id,expires) values(%s,%s,%s,now()+interval '12 hours')",
+            (digest(secret), owner, tenant),
         )
     res = JSONResponse({"name": body.name})
     res.set_cookie(
@@ -335,22 +380,27 @@ def login(body: Login, request: Request):
 
 @app.delete("/api/session")
 def logout(request: Request):
-    with db(True) as c:
-        c.execute(
-            "delete from sessions where digest=?",
-            (digest(token(request)),),
-        )
+    person = session(request)
+    if person:
+        with db(True, person["tenant"]) as c:
+            c.execute("delete from sessions where digest=%s", (digest(token(request)),))
     live.close(login=digest(token(request)))
     response = JSONResponse({})
     response.delete_cookie(cookie(request))
     return response
 
 
+def serialize(c, owner):
+    """Make one owner's enqueues wait for each other, so two cannot pass the cap together."""
+    c.execute("select 1 from users where id=%s for update", (owner["id"],))
+
+
 def check_queue(c, owner):
-    total, mine = c.execute(
-        "select count(*),coalesce(sum(owner=?),0) from lessons where state in ('queued','running')",
-        (owner,),
-    ).fetchone()
+    mine = c.execute(
+        "select count(*) n from lessons where owner_id=%s and state in ('queued','running')",
+        (owner["id"],),
+    ).fetchone()["n"]
+    total = c.execute("select cadence_load() n").fetchone()["n"]
     if mine >= 3:
         fail(
             429,
@@ -385,12 +435,11 @@ def upload(
         p = Profile.model_validate_json(profile)
     except ValidationError:
         fail(422, "Check your course name, glossary and quiz choices.")
-    with db() as c:
-        r = c.execute(
-            "select id from lessons where owner=? and request=?", (owner, key)
-        ).fetchone()
+    tenant = owner["tenant"]
+    with db(tenant=tenant) as c:
+        r = earlier(c, owner, key)
         if r:
-            return {"id": r[0]}
+            return r
         check_queue(c, owner)
     size = recording.size or 0
     if size < 12:
@@ -401,51 +450,181 @@ def upload(
         fail(507, NO_SPACE)
     sample = recording.file.read(12)
     recording.file.seek(0)
-    if sample[4:8] != b"ftyp" and not sample.startswith(b"\x1aE\xdf\xa3"):
+    if not video_header(sample):
         fail(415, "Use MP4, MOV or WebM.")
-    uid = secrets.token_hex(16)
-    folder = data.HOME / uid
-    folder.mkdir()
-    (folder / ".cadence").touch()
+    uid = uuid.uuid4()
+    raw = f"{tenant}/{uid}/upload"
     keep = False
     try:
-        with open(folder / "input", "xb") as target:
-            shutil.copyfileobj(recording.file, target, 1024 * 1024)
-        with db(True) as c:
-            r = c.execute(
-                "select id from lessons where owner=? and request=?", (owner, key)
-            ).fetchone()
+        data.store.put(raw, recording.file)
+        with db(True, tenant) as c:
+            serialize(c, owner)
+            r = earlier(c, owner, key)
             if r:
-                return {"id": r[0]}
+                return r
             check_queue(c, owner)
             c.execute(
-                "insert into lessons(id,owner,request,created,state,stage,profile) values(?,?,?,?,'queued','Queued',?)",
-                (uid, owner, key, now(), p.model_dump_json()),
+                "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile,media) values(%s,%s,%s,%s,'queued','Queued',%s,%s)",
+                (
+                    uid,
+                    tenant,
+                    owner["id"],
+                    key,
+                    Jsonb(p.model_dump()),
+                    Jsonb({"upload": raw, "bytes": size}),
+                ),
             )
+            queue.enqueue(c, tenant, uid)
         keep = True
-        return {"id": uid}
+        return {"id": str(uid)}
     finally:
         if not keep:
-            shutil.rmtree(folder, ignore_errors=True)
+            data.store.delete(raw)
+
+
+def video_header(sample):
+    return sample[4:8] == b"ftyp" or sample.startswith(b"\x1aE\xdf\xa3")
+
+
+def earlier(c, owner, key):
+    r = c.execute(
+        "select id::text from lessons where owner_id=%s and request=%s",
+        (owner["id"], key),
+    ).fetchone()
+    return r and {"id": r["id"]}
+
+
+@app.post("/api/uploads")
+def start_upload(b: NewUpload, owner=_AUTH):
+    tenant = owner["tenant"]
+    uid = uuid.uuid4()
+    raw = f"{tenant}/{uid}/upload"
+    with db(True, tenant) as c:
+        serialize(c, owner)
+        check_queue(c, owner)
+        if (
+            c.execute(
+                "select count(*) n from lessons where owner_id=%s and state='uploading'",
+                (owner["id"],),
+            ).fetchone()["n"]
+            >= 3
+        ):
+            fail(
+                429,
+                "Three of your uploads are still unfinished. Finish or cancel one, then try again.",
+            )
+        # The row comes first, so the sweeper can always find what the bucket holds.
+        c.execute(
+            "insert into lessons(id,tenant_id,owner_id,state,stage,media) values(%s,%s,%s,'uploading','Uploading',%s)",
+            (uid, tenant, owner["id"], Jsonb({"upload": raw, "bytes": b.bytes})),
+        )
+    try:
+        upload, parts = data.store.start(raw, b.bytes, PART, b.type)
+        with db(True, tenant) as c:
+            c.execute(
+                "update lessons set media=media||%s where id=%s",
+                (Jsonb({"multipart": upload}), uid),
+            )
+    except Exception:
+        discard(tenant, uid)
+        raise
+    return {
+        "upload": str(uid),
+        "parts": [{"n": n, "url": url} for n, url in parts],
+        "part_size": PART,
+    }
+
+
+@app.post("/api/uploads/{upload}/complete", status_code=202)
+def complete_upload(
+    upload: str,
+    profile: str = Form(),
+    consent: Literal["yes"] = Form(),
+    etags: str = Form(),
+    key: str = Header(alias="Idempotency-Key", pattern="^[a-z0-9-]{12,64}$"),
+    owner=_AUTH,
+):
+    try:
+        p = Profile.model_validate_json(profile)
+    except ValidationError:
+        fail(422, "Check your course name, glossary and quiz choices.")
+    try:
+        parts = sorted((x.n, x.etag) for x in PARTS.validate_json(etags))
+    except ValidationError:
+        parts = []
+    if not parts or len({n for n, _ in parts}) != len(parts):
+        fail(
+            422,
+            "Check that you’ve filled in each required field and selected a supported file.",
+        )
+    tenant = owner["tenant"]
+    with db(tenant=tenant) as c:
+        r = earlier(c, owner, key)
+        if r:
+            return r
+        media = pending(c, upload, owner)
+    raw = media["upload"]
+    try:
+        data.store.finish(raw, media["multipart"], parts)
+    except storage.Rejected:
+        fail(400, "The upload did not finish. Try again.")
+    size = data.store.size(raw) or 0
+    if size != media["bytes"]:
+        discard(tenant, upload)
+        fail(400, "The upload did not finish. Try again.")
+    if size < 12 or size > CAP or not video_header(data.store.read(raw, 12)):
+        discard(tenant, upload)
+        if size < 12:
+            fail(400, "This file is empty.")
+        if size > CAP:
+            fail(413, "Use a file up to 2 GB.")
+        fail(415, "Use MP4, MOV or WebM.")
+    with db(True, tenant) as c:
+        serialize(c, owner)
+        r = earlier(c, owner, key)
+        if r:
+            return r
+        check_queue(c, owner)
+        if not c.execute(
+            "update lessons set state='queued',stage='Queued',request=%s,profile=%s,created=now(),media=(media-'multipart')||%s where id=%s and owner_id=%s and state='uploading'",
+            (key, Jsonb(p.model_dump()), Jsonb({"bytes": size}), upload, owner["id"]),
+        ).rowcount:
+            fail(404, "Upload unavailable.")
+        queue.enqueue(c, tenant, upload)
+    return {"id": upload}
+
+
+@app.delete("/api/uploads/{upload}")
+def abort_upload(upload: str, owner=_AUTH):
+    with db(tenant=owner["tenant"]) as c:
+        media = pending(c, upload, owner)
+    data.store.abort(media["upload"], media["multipart"])
+    discard(owner["tenant"], upload)
+    return {"queued": True}
+
+
+def discard(tenant, upload):
+    with db(True, tenant) as c:
+        c.execute(
+            "update lessons set state='deleting' where id=%s and state='uploading'",
+            (upload,),
+        )
 
 
 @app.get("/api/lessons")
 def listing(owner=_AUTH, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0):
-    with db() as c:
+    with db(tenant=owner["tenant"]) as c:
         rows = c.execute(
-            """select id,created,state,progress,stage,profile,
-            json_extract(report,'$.duration') duration,json_extract(report,'$.voice.span') span,json_extract(report,'$.rate') rate,json_extract(report,'$.visibility') visibility,
-            (select count(*) from replies where lesson=lessons.id) replies,
-            (select count(*) from replies where lesson=lessons.id and json_extract(body,'$.clarity')>=4) clear,
-            (select count(*) from replies where lesson=lessons.id and json_extract(body,'$.answer') is not null) attempts,
-            (select count(*) from replies where lesson=lessons.id and json_extract(body,'$.answer')=json_extract(lessons.profile,'$.correct')) correct
-            from lessons where owner=? and state!='deleting' order by created desc,id desc limit 51 offset ?""",
-            (owner, offset),
+            """select id::text id,extract(epoch from created)::bigint created,state,progress,stage,profile,
+            report->'duration' duration,report->'voice'->'span' span,report->'rate' rate,report->'visibility' visibility,
+            (select count(*) from replies r where r.lesson_id=l.id) replies,
+            (select count(*) from replies r where r.lesson_id=l.id and (r.body->>'clarity')::int>=4) clear,
+            (select count(*) from replies r where r.lesson_id=l.id and r.body->>'answer' is not null) attempts,
+            (select count(*) from replies r where r.lesson_id=l.id and r.body->'answer'=l.profile->'correct') correct
+            from lessons l where owner_id=%s and state not in ('deleting','uploading') order by l.created desc,l.id desc limit 51 offset %s""",
+            (owner["id"], offset),
         ).fetchall()
-    return {
-        "items": [{**dict(r), "profile": json.loads(r["profile"])} for r in rows[:50]],
-        "more": len(rows) > 50,
-    }
+    return {"items": rows[:50], "more": len(rows) > 50}
 
 
 def build(uid, rev, p, d, replies, votes, prefs):
@@ -499,33 +678,30 @@ def get_lesson(uid: str, request: Request):
 
 
 def detail(uid, owner):
-    with db() as c:
+    with db(tenant=owner["tenant"]) as c:
         r = lesson(c, uid, owner)
         if r["state"] != "ready":
             fail(409, "Analysis has not finished.")
         replies = [
-            json.loads(v[0])
+            v["body"]
             for v in c.execute(
-                "select body from replies where lesson=? order by rowid desc", (uid,)
+                "select body from replies where lesson_id=%s order by seq desc", (uid,)
             )
         ]
-        votes = dict(c.execute("select item,value from votes where lesson=?", (uid,)))
-        prefs = {
-            k: (a, b)
-            for k, a, b in c.execute(
-                "select kind,sum(value=1),sum(value=-1) from votes join lessons on votes.lesson=lessons.id where owner=? group by kind",
-                (owner,),
+        votes = {
+            v["item"]: v["value"]
+            for v in c.execute(
+                "select item,value from votes where lesson_id=%s", (uid,)
             )
         }
-    return build(
-        uid,
-        r["rev"],
-        json.loads(r["profile"]),
-        json.loads(r["report"]),
-        replies,
-        votes,
-        prefs,
-    )
+        prefs = {
+            v["kind"]: (v["up"], v["down"])
+            for v in c.execute(
+                "select kind,count(*) filter (where value=1) up,count(*) filter (where value=-1) down from votes join lessons on votes.lesson_id=lessons.id where owner_id=%s group by kind",
+                (owner["id"],),
+            )
+        }
+    return build(uid, r["rev"], r["profile"], r["report"], replies, votes, prefs)
 
 
 @app.get("/api/lesson/{uid}/simplify")
@@ -554,11 +730,11 @@ def simplify(uid: str, request: Request, rev: int, start: int = 0):
             "next": len(rows),
             "items": [a for a in cached[start:] if a],
         }
-    with db() as c:
+    with db(tenant=owner["tenant"]) as c:
         cached = {
-            r[0]: json.loads(r[1])
+            r["position"]: r["body"]
             for r in c.execute(
-                "select position,body from explanations where lesson=? and position>=? order by position limit 80",
+                "select position,body from explanations where lesson_id=%s and position>=%s order by position limit 80",
                 (uid, start),
             )
         }
@@ -571,14 +747,17 @@ def simplify(uid: str, request: Request, rev: int, start: int = 0):
             if len(generated) >= 4:
                 break
             cached[index] = explain.analyze(rows[index], doc["report"], doc["profile"])
-            generated.append((uid, index, json.dumps(cached[index])))
+            generated.append((uid, owner["tenant"], index, Jsonb(cached[index])))
         if cached[index]:
             items.append(cached[index])
         cursor = index + 1
-    with db(True) as c:
+    with db(True, owner["tenant"]) as c:
         if lesson(c, uid, owner)["rev"] != rev:
             fail(409, "The lesson has changed. Open it again.")
-        c.executemany("insert or ignore into explanations values (?,?,?)", generated)
+        c.cursor().executemany(
+            "insert into explanations(lesson_id,tenant_id,position,body) values(%s,%s,%s,%s) on conflict do nothing",
+            generated,
+        )
     return {**response, "items": items, "next": cursor}
 
 
@@ -587,34 +766,40 @@ def video(uid: str, request: Request):
     if uid == "example":
         return FileResponse(ROOT / "assets/example.mp4")
     owner = auth(request)
-    with db() as c:
-        if lesson(c, uid, owner)["state"] != "ready":
+    with db(tenant=owner["tenant"]) as c:
+        r = lesson(c, uid, owner)
+        if r["state"] != "ready":
             fail(409, "Not ready.")
-    path = data.HOME / uid / "play.mp4"
-    if not path.is_file():
+    play = r["media"].get("play")
+    if not play or data.store.size(play) is None:
         fail(404, "The video file is missing.")
-    return FileResponse(path, media_type="video/mp4")
+    return data.store.serve(play, "video/mp4")
 
 
 @app.delete("/api/lesson/{uid}")
 def remove(uid: str, owner=_AUTH):
-    with db(True) as c:
+    with db(True, owner["tenant"]) as c:
+        # Jobs before the lesson, the order the worker locks them in. A 404 below rolls this back.
+        if data.is_id(uid):
+            queue.cancel(c, uid)
         lesson(c, uid, owner)
-        c.execute("update lessons set state='deleting' where id=?", (uid,))
+        c.execute("update lessons set state='deleting' where id=%s", (uid,))
     live.close(uid=uid)
     return {"queued": True}
 
 
 @app.post("/api/lesson/{uid}/retry")
 def retry(uid: str, owner=_AUTH):
-    with db(True) as c:
+    with db(True, owner["tenant"]) as c:
+        serialize(c, owner)
         if lesson(c, uid, owner)["state"] != "failed":
             fail(409, "Only failed lessons can be retried.")
         check_queue(c, owner)
         c.execute(
-            "update lessons set state='queued',stage='Queued',progress=0,attempt=0 where id=?",
+            "update lessons set state='queued',stage='Queued',progress=0,attempt=0 where id=%s",
             (uid,),
         )
+        queue.enqueue(c, owner["tenant"], uid)
     return {"id": uid}
 
 
@@ -637,17 +822,17 @@ def edit(uid: str, b: Settings, owner=_AUTH):
         )
     d = original["report"]
     enriched = enrich(d, p)
-    with live.lock, db(True) as c:
+    with live.lock, db(True, owner["tenant"]) as c:
         if live.current and live.current.uid == uid:
             fail(409, "End the live check-in before changing class settings.")
         if lesson(c, uid, owner)["rev"] != b.rev:
             fail(409, "Another edit was saved. Refresh and retry.")
         c.execute(
-            "update lessons set rev=rev+1,profile=?,report=? where id=?",
-            (json.dumps(p), json.dumps(enriched), uid),
+            "update lessons set rev=rev+1,profile=%s,report=%s where id=%s",
+            (Jsonb(p), Jsonb(enriched), uid),
         )
-        c.execute("delete from votes where lesson=?", (uid,))
-        c.execute("delete from explanations where lesson=?", (uid,))
+        c.execute("delete from votes where lesson_id=%s", (uid,))
+        c.execute("delete from explanations where lesson_id=%s", (uid,))
     return detail(uid, owner)
 
 
@@ -674,17 +859,17 @@ def respond(uid: str, b: Batch, owner=_AUTH):
         logger.warning("sentiment_unavailable")
         tones = iter(["Uncertain"] * len(texts))
     with live.lock:
-        with db(True) as c:
+        with db(True, owner["tenant"]) as c:
             if lesson(c, uid, owner)["rev"] != b.rev:
                 fail(409, "Refresh and import the responses again.")
             inserted = 0
             for item in b.items:
                 row = {**item.model_dump(), "tone": next(tones) if item.text else ""}
                 inserted += c.execute(
-                    "insert or ignore into replies values(?,?,?)",
-                    (uid, item.id, json.dumps(row)),
+                    "insert into replies(lesson_id,tenant_id,id,body) values(%s,%s,%s,%s) on conflict do nothing",
+                    (uid, owner["tenant"], item.id, Jsonb(row)),
                 ).rowcount
-            c.execute("update lessons set rev=rev+1 where id=?", (uid,))
+            c.execute("update lessons set rev=rev+1 where id=%s", (uid,))
         if live.current and live.current.uid == uid:
             live.current.sent += inserted
     return detail(uid, owner)
@@ -692,11 +877,11 @@ def respond(uid: str, b: Batch, owner=_AUTH):
 
 @app.delete("/api/lesson/{uid}/responses")
 def erase_replies(uid: str, owner=_AUTH):
-    with live.lock, db(True) as c:
+    with live.lock, db(True, owner["tenant"]) as c:
         lesson(c, uid, owner)
         live.close(uid=uid)
-        c.execute("delete from replies where lesson=?", (uid,))
-        c.execute("update lessons set rev=rev+1 where id=?", (uid,))
+        c.execute("delete from replies where lesson_id=%s", (uid,))
+        c.execute("update lessons set rev=rev+1 where id=%s", (uid,))
     return detail(uid, owner)
 
 
@@ -706,15 +891,15 @@ def vote(uid: str, b: Vote, owner=_AUTH):
     kind = next((x["kind"] for x in cards if x["id"] == b.item), None)
     if not kind:
         fail(404, "Review this lesson again.")
-    with db(True) as c:
+    with db(True, owner["tenant"]) as c:
         lesson(c, uid, owner)
         if b.value:
             c.execute(
-                "insert or replace into votes values(?,?,?,?)",
-                (uid, b.item, kind, b.value),
+                "insert into votes(lesson_id,tenant_id,item,kind,value) values(%s,%s,%s,%s,%s) on conflict (lesson_id,item) do update set kind=excluded.kind,value=excluded.value",
+                (uid, owner["tenant"], b.item, kind, b.value),
             )
         else:
-            c.execute("delete from votes where lesson=? and item=?", (uid, b.item))
+            c.execute("delete from votes where lesson_id=%s and item=%s", (uid, b.item))
     return detail(uid, owner)
 
 
@@ -748,7 +933,7 @@ def open_room(uid: str, request: Request, body: StartRoom, owner=_AUTH):
 
 @app.delete("/api/lesson/{uid}/live")
 def close_room(uid: str, owner=_AUTH):
-    with db() as c:
+    with db(tenant=owner["tenant"]) as c:
         lesson(c, uid, owner)
     live.close(uid=uid)
     return {"active": False}

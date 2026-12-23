@@ -5,6 +5,7 @@ Private Windows teaching studio. Commands run from this directory with Python 3.
 | Task | Command | Check |
 |---|---|---|
 | Start | `.venv\Scripts\python.exe run.py --no-browser` | Loopback port 8764, /health ready |
+| Dev stack | `docker compose up -d --wait postgres minio`, then `alembic -c service/db/alembic.ini upgrade head` | Postgres and MinIO healthy; settings in .env (see .env.example) |
 | Tests | `.venv\Scripts\python.exe -m pytest -q` | Temporary databases and model checks |
 | Pose smoke test | `.venv\Scripts\python.exe -m tests.gestures` | Three public MediaPipe fixtures |
 | Frontend | `npm.cmd --prefix ui run build` | TypeScript and Vite production bundle |

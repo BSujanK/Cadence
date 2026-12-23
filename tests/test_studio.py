@@ -1,18 +1,23 @@
+import io
 import json
 import secrets
 import tempfile
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
-from service import coach, data, main, signals, text
+from service import coach, data, main, queue, signals, text
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(clean, tmp_path, monkeypatch):
     monkeypatch.setattr(data, "HOME", tmp_path)
     main.attempts.clear()
     main.failures.clear()
@@ -29,42 +34,57 @@ def register(c):
     assert c.post("/api/session", json=b).status_code == 200
     with data.db() as conn:
         return conn.execute(
-            "select id from teachers where name=?", (b["name"],)
-        ).fetchone()[0]
+            "select id,tenant from cadence_local_user(%s)", (b["name"],)
+        ).fetchone()
 
 
-def insert(c):
-    owner = register(c)
-    uid = secrets.token_hex(16)
+def play(uid, owner):
+    return f"{owner['tenant']}/{uid}/play.mp4"
+
+
+def insert(c, owner=None):
+    owner = owner or register(c)
+    uid = str(uuid.uuid4())
     d = main.demo()
-    (data.HOME / uid).mkdir()
-    (data.HOME / uid / "play.mp4").write_bytes(b"local test")
-    with data.db(True) as conn:
+    data.store.put(play(uid, owner), io.BytesIO(b"local test"))
+    with data.db(True, owner["tenant"]) as conn:
         conn.execute(
-            "insert into lessons(id,owner,request,created,state,stage,profile,report) values(?,?,?,?,'ready','Ready',?,?)",
+            "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile,report,media) values(%s,%s,%s,'test','ready','Ready',%s,%s,%s)",
             (
                 uid,
-                owner,
-                "test",
-                data.now(),
-                json.dumps(d["profile"]),
-                json.dumps(d["report"]),
+                owner["tenant"],
+                owner["id"],
+                Jsonb(d["profile"]),
+                Jsonb(d["report"]),
+                Jsonb({"play": play(uid, owner)}),
             ),
         )
     return uid
 
 
-def test_empty_delete_removes_media_and_report(client):
-    uid = insert(client)
+def busy(owner, n=3):
+    with data.db(True, owner["tenant"]) as conn:
+        for i in range(n):
+            conn.execute(
+                "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile) values(%s,%s,%s,%s,'running','Analyzing','{}')",
+                (uuid.uuid4(), owner["tenant"], owner["id"], f"busy-{i}"),
+            )
+
+
+def test_empty_delete_removes_media_and_report(client, admin):
+    owner = register(client)
+    uid = insert(client, owner)
     req = client.build_request("DELETE", "/api/lesson/" + uid)
     req.headers.pop("content-length", None)
     assert client.send(req).status_code == 200
     assert client.get("/api/video/" + uid).status_code == 404
+    gone = "select 1 from lessons where id=%s"
     for _ in range(30):
-        if not (data.HOME / uid).exists():
+        if not admin.execute(gone, (uid,)).fetchone():
             break
         time.sleep(0.1)
-    assert not (data.HOME / uid).exists()
+    assert not admin.execute(gone, (uid,)).fetchone()
+    assert data.store.size(play(uid, owner)) is None
 
 
 def test_owner_boundaries(client):
@@ -188,18 +208,25 @@ def test_invalid_input_and_cookie(client):
     )
 
 
-def test_interrupted_requeued_and_idempotency(client):
+def test_interrupted_requeued_and_idempotency(client, admin):
     uid = insert(client)
-    with data.db(True) as c:
-        c.execute(
-            "update lessons set state='running',attempt=1, request='repeat-upload' where id=?",
+    admin.execute(
+        "update lessons set state='running',attempt=1, request='repeat-upload' where id=%s",
+        (uid,),
+    )
+    admin.execute(
+        "insert into jobs(tenant_id,lesson_id,kind,state,attempt,worker,lease_until) select tenant_id,id,'analyze','running',1,'stopped',now()-interval '1 second' from lessons where id=%s",
+        (uid,),
+    )
+    for _ in range(50):
+        job = admin.execute(
+            "select j.worker,j.attempt,l.attempt lesson from jobs j join lessons l on l.id=j.lesson_id where l.id=%s",
             (uid,),
-        )
-    data.init()
-    with data.db() as c:
-        assert c.execute(
-            "select state,stage from lessons where id=?", (uid,)
-        ).fetchone()[1] in ("Interrupted", "Starting")
+        ).fetchone()
+        if job["worker"] != "stopped":
+            break
+        time.sleep(0.1)
+    assert job["worker"] != "stopped" and job["attempt"] == job["lesson"] == 2
     r = client.post(
         "/api/upload",
         headers={"Idempotency-Key": "repeat-upload"},
@@ -345,8 +372,9 @@ def test_listing_offset_is_bounded(client):
 
 
 def test_missing_video_file_is_404(client):
-    uid = insert(client)
-    (data.HOME / uid / "play.mp4").unlink()
+    owner = register(client)
+    uid = insert(client, owner)
+    data.store.delete(play(uid, owner))
     r = client.get("/api/video/" + uid)
     assert r.status_code == 404 and r.json()["detail"] == "The video file is missing."
 
@@ -368,36 +396,26 @@ def test_tiny_upload_is_reported_as_empty(client, body):
 
 
 def test_upload_queue_is_capped_per_owner(client):
-    owner = register(client)
-    with data.db(True) as c:
-        for i in range(3):
-            c.execute(
-                "insert into lessons(id,owner,request,created,state,stage,profile) values(?,?,?,?,'running','Analyzing','{}')",
-                (f"busy{i}", owner, f"busy-{i}", data.now()),
-            )
+    busy(register(client))
     r = upload(client, b"not a media file", "owner-one-upload")
     assert r.status_code == 429 and r.json()["detail"].startswith("Three of your")
     register(client)
     assert upload(client, b"not a media file", "owner-two-upload").status_code == 415
 
 
-def test_retry_respects_the_owner_queue_cap(client):
-    uid = insert(client)
-    with data.db(True) as c:
-        owner = c.execute("select owner from lessons where id=?", (uid,)).fetchone()[0]
-        c.execute("update lessons set state='failed' where id=?", (uid,))
-        for i in range(3):
-            c.execute(
-                "insert into lessons(id,owner,request,created,state,stage,profile) values(?,?,?,?,'running','Analyzing','{}')",
-                (f"busy{i}", owner, f"busy-{i}", data.now()),
-            )
+def test_retry_respects_the_owner_queue_cap(client, admin):
+    owner = register(client)
+    uid = insert(client, owner)
+    admin.execute("update lessons set state='failed' where id=%s", (uid,))
+    busy(owner)
     r = client.post("/api/lesson/" + uid + "/retry")
     assert r.status_code == 429 and r.json()["detail"].startswith("Three of your")
-    with data.db() as c:
-        assert (
-            c.execute("select state from lessons where id=?", (uid,)).fetchone()[0]
-            == "failed"
-        )
+    assert (
+        admin.execute("select state from lessons where id=%s", (uid,)).fetchone()[
+            "state"
+        ]
+        == "failed"
+    )
 
 
 def test_upload_space_is_checked_before_the_body_is_spooled(client, monkeypatch):
@@ -437,3 +455,54 @@ def test_import_rejects_a_term_outside_the_lesson(client):
     )
     assert r.status_code == 422 and "vocabulary" in r.json()["detail"]
     assert not client.get("/api/lesson/" + uid).json()["replies"]
+
+
+def test_delete_during_a_worker_write_does_not_deadlock(client, admin, clean):
+    owner = register(client)
+    uid = insert(client, owner)
+    admin.execute("update lessons set state='running' where id=%s", (uid,))
+    job = admin.execute(
+        "insert into jobs(tenant_id,lesson_id,kind,state,attempt,worker,lease_until) values(%s,%s,'analyze','running',1,'w',now()+interval '1 minute') returning *",
+        (owner["tenant"], uid),
+    ).fetchone()
+    with psycopg.connect(clean.app, row_factory=dict_row) as w:
+        w.execute(
+            "select set_config('cadence.tenant',%s,true)", (str(owner["tenant"]),)
+        )
+        assert queue.hold(w, job)
+        with ThreadPoolExecutor(1) as pool:
+            removed = pool.submit(client.delete, "/api/lesson/" + uid)
+            time.sleep(0.5)
+            w.execute(
+                "update lessons set progress=5 where id=%s and state='running'", (uid,)
+            )
+            w.commit()
+            assert removed.result(timeout=20).status_code == 200
+    assert (
+        admin.execute("select state from jobs where id=%s", (job["id"],)).fetchone()[
+            "state"
+        ]
+        == "cancelled"
+    )
+
+
+def test_upload_queue_is_capped_across_tenants(client, admin):
+    other = register(client)
+    for i in range(8):
+        admin.execute(
+            "with l as (insert into lessons(id,tenant_id,owner_id,request,state,stage,profile) values(gen_random_uuid(),%s,%s,%s,'running','Analyzing','{}') returning id,tenant_id)"
+            " insert into jobs(tenant_id,lesson_id,kind,state,attempt,worker,lease_until) select tenant_id,id,'analyze','running',1,'w',now()+interval '1 hour' from l",
+            (other["tenant"], other["id"], f"busy-{i}"),
+        )
+    register(client)
+    r = upload(client, b"not a media file", "other-tenant-upload")
+    assert r.status_code == 429 and r.json()["detail"].startswith("Several lessons")
+
+
+def test_taken_name_is_refused_without_leaving_a_tenant(client, admin):
+    b = {"name": "taken-name", "password": secrets.token_hex(13), "create": True}
+    assert client.post("/api/session", json=b).status_code == 200
+    r = client.post("/api/session", json={**b, "name": "Taken-Name"})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "That username is taken. Try another one."
+    assert admin.execute("select count(*) n from tenants").fetchone()["n"] == 1

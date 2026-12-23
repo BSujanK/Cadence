@@ -1,0 +1,59 @@
+name: cadence
+
+services:
+  postgres:
+    image: postgres:17.12
+    environment:
+      POSTGRES_DB: cadence
+      POSTGRES_USER: ${CADENCE_DB_OWNER:-cadence}
+      POSTGRES_PASSWORD: ${CADENCE_DB_OWNER_PASSWORD:?copy .env.example to .env}
+      CADENCE_APP_ROLE: ${CADENCE_APP_ROLE:-cadence_app}
+      CADENCE_APP_PASSWORD: ${CADENCE_APP_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "127.0.0.1:${CADENCE_DB_PORT:-5432}:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./service/db/roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d cadence"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Docker Hub no longer serves minio/minio; this is the pgsty community build of the same server.
+  minio:
+    image: pgsty/minio@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${AWS_ACCESS_KEY_ID:?copy .env.example to .env}
+      MINIO_ROOT_PASSWORD: ${AWS_SECRET_ACCESS_KEY:?copy .env.example to .env}
+    ports:
+      - "127.0.0.1:${CADENCE_S3_PORT:-9000}:9000"
+      - "127.0.0.1:${CADENCE_S3_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:9000/minio/health/live"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  bucket:
+    image: pgsty/mc@sha256:6dbd022bd3c11bad8242646240b8fcd28f6facc1121b3616f6d0a49771f05080
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MC_HOST_local: http://${AWS_ACCESS_KEY_ID}:${AWS_SECRET_ACCESS_KEY}@minio:9000
+    # MinIO ignores the S3 AbortIncompleteMultipartUpload lifecycle rule; its own setting
+    # aborts unfinished multipart uploads after a day. On AWS, add that rule to the bucket.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        mc mb --ignore-existing local/${CADENCE_S3_BUCKET:-cadence} &&
+        mc admin config set local api stale_uploads_expiry=24h stale_uploads_cleanup_interval=6h
+    restart: "no"
+
+volumes:
+  postgres:
+  minio:
