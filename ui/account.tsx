@@ -461,6 +461,7 @@ const exports: Record<string, string> = {
   report: "teaching report",
   script: "rehearsal script",
   captions: "caption file",
+  notes: "set of simpler explanations",
 };
 function describe(e: AuditEntry) {
   const d = e.detail;
@@ -497,6 +498,20 @@ function describe(e: AuditEntry) {
       return "Started a class check-in";
     case "checkin_stopped":
       return "Ended a class check-in";
+    case "checkin_planned":
+      return "Planned a check-in before recording";
+    case "transcript_edited":
+      return (
+        "Corrected " +
+        d.lines +
+        (d.lines === 1 ? " transcript line" : " transcript lines")
+      );
+    case "flag_dismissed":
+      return "Dismissed a possible mistake";
+    case "flag_restored":
+      return "Brought back a dismissed possible mistake";
+    case "notes_imported":
+      return "Imported lesson notes from a " + d.kind + " file";
     default:
       return e.action;
   }

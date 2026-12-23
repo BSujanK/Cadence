@@ -106,12 +106,14 @@ export function Simplify({
   back,
   settings,
   pulse,
+  exported,
 }: {
   lesson: Lesson;
   jump: (time: number) => void;
   back: () => void;
   settings: () => void;
   pulse: () => void;
+  exported: () => void;
 }) {
   const [tab, pick] = useState<Category>("All");
   const [data, set] = useState<Results>(empty);
@@ -189,7 +191,8 @@ export function Simplify({
   const sorted = [...data.evidence].sort(
     (a, b) => Number(b.linked) - Number(a.linked) || b.requests - a.requests,
   );
-  const exportText = () =>
+  const exportText = () => {
+    exported();
     save(
       "Cadence - simpler explanations.txt",
       [
@@ -217,6 +220,7 @@ export function Simplify({
         "One answer cannot show that a student has mastered a term.",
       ].join("\n\n"),
     );
+  };
   return (
     <div className="easier">
       <div className="easeHead">

@@ -11,6 +11,8 @@ from fastapi.testclient import TestClient
 
 from service import data, live, main
 from tests.conftest import create, drop, migrate, on, settings
+from tests.test_lesson_flow import cache_flag, check_in, correct, flagged
+from tests.test_notes import LINES
 from tests.test_storage import VIDEO, complete, send
 from tests.test_storage import studio as studio  # noqa: PLC0414 - expose the shared pytest fixture
 from tests.test_studio import client as client  # noqa: PLC0414 - expose the shared pytest fixture
@@ -908,3 +910,71 @@ def test_shortening_retention_needs_the_admins_password(client):
     assert longer.json()["retention_days"] == 400
     right = {"retention_days": 90, "password": me["password"]}
     assert client.patch("/api/workspace", json=right).json()["retention_days"] == 90
+
+
+def audited(admin, action):
+    rows = admin.execute(
+        "select actor,target::text,detail from audit where action=%s order by id",
+        (action,),
+    ).fetchall()
+    return [(r["actor"], r["target"], r["detail"]) for r in rows]
+
+
+def test_planning_a_check_in_is_audited(client, admin):
+    me = signup(client)
+    uid = check_in(client).json()["id"]
+    assert check_in(client).json()["id"] == uid
+    assert audited(admin, "checkin_planned") == [(me["name"], uid, {})]
+
+
+def test_transcript_edits_are_audited(client, admin):
+    me = signup(client)
+    uid = insert(client, account(me["name"]))
+    assert correct(client, uid, 1, (0, "Today we meet water.")).status_code == 200
+    assert correct(client, uid, 1, (0, "Stale edit.")).status_code == 409
+    assert audited(admin, "transcript_edited") == [(me["name"], uid, {"lines": 1})]
+
+
+def test_dismissing_and_restoring_a_flag_is_audited(client, admin):
+    me = signup(client)
+    uid = insert(client, account(me["name"]))
+    cache_flag(client, admin, uid)
+    flag = flagged(client, uid)["flag"]
+    url = f"/api/lesson/{uid}/dismissed/{flag}"
+    client.put(url)
+    client.delete(url)
+    assert audited(admin, "flag_dismissed") == [(me["name"], uid, {"flag": flag})]
+    assert audited(admin, "flag_restored") == [(me["name"], uid, {"flag": flag})]
+
+
+def test_importing_notes_is_audited_without_the_file_name(client, admin):
+    me = signup(client)
+    r = client.post(
+        "/api/notes", files={"file": ("Ms Smith 7B.txt", "\n".join(LINES).encode())}
+    )
+    assert r.status_code == 200
+    client.post("/api/notes", files={"file": ("x.exe", b"nope")})
+    assert audited(admin, "notes_imported") == [(me["name"], None, {"kind": ".txt"})]
+
+
+def test_saving_simplify_notes_is_an_export(client, admin):
+    me = signup(client)
+    uid = insert(client, account(me["name"]))
+    r = client.post(f"/api/lesson/{uid}/export", json={"kind": "notes"})
+    assert r.status_code == 200
+    assert audited(admin, "export") == [(me["name"], uid, {"kind": "notes"})]
+
+
+def test_a_lesson_view_is_audited_once_per_ten_minutes(client, admin):
+    me = signup(client)
+    uid = check_in(client).json()["id"]
+    for _ in range(3):
+        assert client.get(f"/api/lesson/{uid}/setup").status_code == 200
+    assert len(audited(admin, "lesson_viewed")) == 1
+    admin.execute("update audit set at=at-interval '11 minutes'")
+    client.get(f"/api/lesson/{uid}/setup")
+    assert len(audited(admin, "lesson_viewed")) == 2
+    other = insert(client, account(me["name"]))
+    client.get("/api/lesson/" + other)
+    client.get("/api/lesson/" + other)
+    assert len(audited(admin, "lesson_viewed")) == 3

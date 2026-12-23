@@ -906,6 +906,8 @@ def import_notes(file: UploadFile = _NOTES, owner=_AUTH):
         fail(415, notes.UNREADABLE)
     if "error" in found:
         fail(422, found["error"])
+    with db(True, owner["tenant"]) as c:
+        record(c, owner, "notes_imported", kind=suffix)
     return found
 
 
@@ -925,6 +927,7 @@ def plan_checkin(
             "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile) values(%s,%s,%s,%s,'planned','No recording yet',%s)",
             (uid, owner["tenant"], owner["id"], key, Jsonb(p.model_dump())),
         )
+        record(c, owner, "checkin_planned", uid)
     return {"id": str(uid)}
 
 
@@ -934,7 +937,7 @@ def setup(uid: str, owner=_AUTH):
     with db(True, owner["tenant"]) as c:
         r = lesson(c, uid, owner)
         replies = lesson_replies(c, uid)
-        record(c, owner, "lesson_viewed", uid)
+        viewed(c, owner, uid)
     return {"id": uid, "rev": r["rev"], "profile": r["profile"], "replies": replies}
 
 
@@ -1213,8 +1216,17 @@ def get_lesson(uid: str, request: Request):
     owner = auth(request)
     doc = detail(uid, owner)
     with db(True, owner["tenant"]) as c:
-        record(c, owner, "lesson_viewed", uid)
+        viewed(c, owner, uid)
     return doc
+
+
+def viewed(c, owner, uid):
+    """Pages refetch a lesson on every live reply; one entry per person per ten minutes."""
+    if not c.execute(
+        "select 1 from audit where user_id=%s and target=%s and action='lesson_viewed' and at>now()-interval '10 minutes'",
+        (owner["id"], uid),
+    ).fetchone():
+        record(c, owner, "lesson_viewed", uid)
 
 
 def lesson_replies(c, uid):
@@ -1273,6 +1285,7 @@ def dismiss(uid: str, flag: Flag, owner=_AUTH):
             "update lessons set dismissed=array_append(array_remove(dismissed,%s),%s) where id=%s",
             (flag, flag, uid),
         )
+        record(c, owner, "flag_dismissed", uid, flag=flag)
     return {"dismissed": True}
 
 
@@ -1284,6 +1297,7 @@ def restore(uid: str, flag: Flag, owner=_AUTH):
             "update lessons set dismissed=array_remove(dismissed,%s) where id=%s",
             (flag, uid),
         )
+        record(c, owner, "flag_restored", uid, flag=flag)
     return {"dismissed": False}
 
 
@@ -1426,6 +1440,7 @@ def edit(uid: str, b: Settings, owner=_AUTH):
 def correct_transcript(uid: str, b: Corrections, owner=_AUTH):
     original = detail(uid, owner)
     report = original["report"]
+    changed = 0
     for item in b.items:
         if item.index >= len(report["segments"]):
             fail(422, "That line is not in this transcript.")
@@ -1436,6 +1451,7 @@ def correct_transcript(uid: str, b: Corrections, owner=_AUTH):
         if text != line["text"].strip():
             # The teacher has read it, so it is no longer in doubt.
             line.update(text=text, edited=True, verify=False)
+            changed += 1
     enriched = enrich(report, original["profile"])
     with db(True, owner["tenant"]) as c:
         if lesson(c, uid, owner)["rev"] != b.rev:
@@ -1446,6 +1462,7 @@ def correct_transcript(uid: str, b: Corrections, owner=_AUTH):
         )
         # Passages are built from the text, so saved suggestions no longer line up.
         c.execute("delete from explanations where lesson_id=%s", (uid,))
+        record(c, owner, "transcript_edited", uid, lines=changed)
     return detail(uid, owner)
 
 
@@ -1583,7 +1600,7 @@ def close_room(uid: str, owner=_AUTH):
 
 
 class Export(Base):
-    kind: Literal["report", "script", "captions"]
+    kind: Literal["report", "script", "captions", "notes"]
 
 
 @app.post("/api/lesson/{uid}/export")
