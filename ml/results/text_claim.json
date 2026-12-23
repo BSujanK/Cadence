@@ -1,0 +1,1878 @@
+{
+ "model": "google/gemma-4-12B-it",
+ "deberta": "MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli",
+ "smoke": false,
+ "steps": 1600,
+ "batch": 8,
+ "accum": 2,
+ "lr": 0.0001,
+ "deberta_large": {
+  "wanli_heldout": {
+   "n": 2000,
+   "contradictions": 302,
+   "accuracy": 0.7855,
+   "accuracy_ci95": [
+    0.767,
+    0.8029
+   ],
+   "@0.5": {
+    "tp": 213,
+    "fp": 69,
+    "fn": 89
+   },
+   "@0.7": {
+    "tp": 202,
+    "fp": 53,
+    "fn": 100
+   },
+   "@0.8": {
+    "tp": 194,
+    "fp": 44,
+    "fn": 108
+   },
+   "@0.9": {
+    "tp": 179,
+    "fp": 36,
+    "fn": 123
+   },
+   "@0.92": {
+    "tp": 174,
+    "fp": 35,
+    "fn": 128
+   },
+   "@0.95": {
+    "tp": 151,
+    "fp": 28,
+    "fn": 151
+   }
+  },
+  "validation": {
+   "n": 55,
+   "contradictions": 19,
+   "accuracy": 0.8545,
+   "accuracy_ci95": [
+    0.7384,
+    0.9244
+   ],
+   "@0.5": {
+    "tp": 19,
+    "fp": 1,
+    "fn": 0
+   },
+   "@0.7": {
+    "tp": 18,
+    "fp": 1,
+    "fn": 1
+   },
+   "@0.8": {
+    "tp": 18,
+    "fp": 1,
+    "fn": 1
+   },
+   "@0.9": {
+    "tp": 17,
+    "fp": 1,
+    "fn": 2
+   },
+   "@0.92": {
+    "tp": 17,
+    "fp": 1,
+    "fn": 2
+   },
+   "@0.95": {
+    "tp": 17,
+    "fp": 1,
+    "fn": 2
+   }
+  },
+  "latency": {
+   "batch1": {
+    "median_ms_per_pair": 46.02,
+    "p95_ms_per_pair": 48.63
+   },
+   "batch32": {
+    "median_ms_per_pair": 3.46,
+    "p95_ms_per_pair": 5.0
+   }
+  }
+ },
+ "base_zero_shot": {
+  "wanli_heldout": {
+   "n": 2000,
+   "contradictions": 302,
+   "accuracy": 0.623,
+   "accuracy_ci95": [
+    0.6015,
+    0.644
+   ],
+   "@0.5": {
+    "tp": 244,
+    "fp": 222,
+    "fn": 58
+   },
+   "@0.7": {
+    "tp": 239,
+    "fp": 199,
+    "fn": 63
+   },
+   "@0.8": {
+    "tp": 238,
+    "fp": 191,
+    "fn": 64
+   },
+   "@0.9": {
+    "tp": 236,
+    "fp": 174,
+    "fn": 66
+   },
+   "@0.92": {
+    "tp": 235,
+    "fp": 170,
+    "fn": 67
+   },
+   "@0.95": {
+    "tp": 230,
+    "fp": 163,
+    "fn": 72
+   }
+  },
+  "validation": {
+   "n": 55,
+   "contradictions": 19,
+   "accuracy": 0.9091,
+   "accuracy_ci95": [
+    0.8042,
+    0.9605
+   ],
+   "@0.5": {
+    "tp": 19,
+    "fp": 0,
+    "fn": 0
+   },
+   "@0.7": {
+    "tp": 19,
+    "fp": 0,
+    "fn": 0
+   },
+   "@0.8": {
+    "tp": 19,
+    "fp": 0,
+    "fn": 0
+   },
+   "@0.9": {
+    "tp": 19,
+    "fp": 0,
+    "fn": 0
+   },
+   "@0.92": {
+    "tp": 19,
+    "fp": 0,
+    "fn": 0
+   },
+   "@0.95": {
+    "tp": 19,
+    "fp": 0,
+    "fn": 0
+   }
+  }
+ },
+ "checkpoints": [
+  {
+   "step": 267,
+   "examples": 4272,
+   "wanli_heldout": {
+    "n": 2000,
+    "contradictions": 302,
+    "accuracy": 0.7325,
+    "accuracy_ci95": [
+     0.7127,
+     0.7514
+    ],
+    "@0.5": {
+     "tp": 229,
+     "fp": 108,
+     "fn": 73
+    },
+    "@0.7": {
+     "tp": 177,
+     "fp": 44,
+     "fn": 125
+    },
+    "@0.8": {
+     "tp": 128,
+     "fp": 16,
+     "fn": 174
+    },
+    "@0.9": {
+     "tp": 20,
+     "fp": 1,
+     "fn": 282
+    },
+    "@0.92": {
+     "tp": 4,
+     "fp": 0,
+     "fn": 298
+    },
+    "@0.95": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    }
+   },
+   "validation": {
+    "n": 55,
+    "contradictions": 19,
+    "accuracy": 0.8909,
+    "accuracy_ci95": [
+     0.7817,
+     0.949
+    ],
+    "@0.5": {
+     "tp": 19,
+     "fp": 0,
+     "fn": 0
+    },
+    "@0.7": {
+     "tp": 15,
+     "fp": 0,
+     "fn": 4
+    },
+    "@0.8": {
+     "tp": 14,
+     "fp": 0,
+     "fn": 5
+    },
+    "@0.9": {
+     "tp": 5,
+     "fp": 0,
+     "fn": 14
+    },
+    "@0.92": {
+     "tp": 4,
+     "fp": 0,
+     "fn": 15
+    },
+    "@0.95": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    }
+   }
+  },
+  {
+   "step": 533,
+   "examples": 8528,
+   "wanli_heldout": {
+    "n": 2000,
+    "contradictions": 302,
+    "accuracy": 0.775,
+    "accuracy_ci95": [
+     0.7562,
+     0.7928
+    ],
+    "@0.5": {
+     "tp": 205,
+     "fp": 48,
+     "fn": 97
+    },
+    "@0.7": {
+     "tp": 149,
+     "fp": 25,
+     "fn": 153
+    },
+    "@0.8": {
+     "tp": 89,
+     "fp": 10,
+     "fn": 213
+    },
+    "@0.9": {
+     "tp": 8,
+     "fp": 0,
+     "fn": 294
+    },
+    "@0.92": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.95": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    }
+   },
+   "validation": {
+    "n": 55,
+    "contradictions": 19,
+    "accuracy": 0.8909,
+    "accuracy_ci95": [
+     0.7817,
+     0.949
+    ],
+    "@0.5": {
+     "tp": 19,
+     "fp": 0,
+     "fn": 0
+    },
+    "@0.7": {
+     "tp": 16,
+     "fp": 0,
+     "fn": 3
+    },
+    "@0.8": {
+     "tp": 14,
+     "fp": 0,
+     "fn": 5
+    },
+    "@0.9": {
+     "tp": 3,
+     "fp": 0,
+     "fn": 16
+    },
+    "@0.92": {
+     "tp": 1,
+     "fp": 0,
+     "fn": 18
+    },
+    "@0.95": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    }
+   }
+  },
+  {
+   "step": 800,
+   "examples": 12800,
+   "wanli_heldout": {
+    "n": 2000,
+    "contradictions": 302,
+    "accuracy": 0.7925,
+    "accuracy_ci95": [
+     0.7742,
+     0.8097
+    ],
+    "@0.5": {
+     "tp": 190,
+     "fp": 30,
+     "fn": 112
+    },
+    "@0.7": {
+     "tp": 149,
+     "fp": 16,
+     "fn": 153
+    },
+    "@0.8": {
+     "tp": 122,
+     "fp": 11,
+     "fn": 180
+    },
+    "@0.9": {
+     "tp": 71,
+     "fp": 5,
+     "fn": 231
+    },
+    "@0.92": {
+     "tp": 51,
+     "fp": 2,
+     "fn": 251
+    },
+    "@0.95": {
+     "tp": 23,
+     "fp": 1,
+     "fn": 279
+    }
+   },
+   "validation": {
+    "n": 55,
+    "contradictions": 19,
+    "accuracy": 0.8727,
+    "accuracy_ci95": [
+     0.7598,
+     0.937
+    ],
+    "@0.5": {
+     "tp": 17,
+     "fp": 0,
+     "fn": 2
+    },
+    "@0.7": {
+     "tp": 14,
+     "fp": 0,
+     "fn": 5
+    },
+    "@0.8": {
+     "tp": 12,
+     "fp": 0,
+     "fn": 7
+    },
+    "@0.9": {
+     "tp": 10,
+     "fp": 0,
+     "fn": 9
+    },
+    "@0.92": {
+     "tp": 10,
+     "fp": 0,
+     "fn": 9
+    },
+    "@0.95": {
+     "tp": 6,
+     "fp": 0,
+     "fn": 13
+    }
+   }
+  },
+  {
+   "step": 1067,
+   "examples": 17072,
+   "wanli_heldout": {
+    "n": 2000,
+    "contradictions": 302,
+    "accuracy": 0.371,
+    "accuracy_ci95": [
+     0.3501,
+     0.3924
+    ],
+    "@0.5": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.7": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.8": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.9": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.92": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.95": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    }
+   },
+   "validation": {
+    "n": 55,
+    "contradictions": 19,
+    "accuracy": 0.3273,
+    "accuracy_ci95": [
+     0.2181,
+     0.459
+    ],
+    "@0.5": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.7": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.8": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.9": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.92": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.95": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    }
+   }
+  },
+  {
+   "step": 1333,
+   "examples": 21328,
+   "wanli_heldout": {
+    "n": 2000,
+    "contradictions": 302,
+    "accuracy": 0.4755,
+    "accuracy_ci95": [
+     0.4537,
+     0.4974
+    ],
+    "@0.5": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.7": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.8": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.9": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.92": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.95": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    }
+   },
+   "validation": {
+    "n": 55,
+    "contradictions": 19,
+    "accuracy": 0.3273,
+    "accuracy_ci95": [
+     0.2181,
+     0.459
+    ],
+    "@0.5": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.7": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.8": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.9": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.92": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.95": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    }
+   }
+  },
+  {
+   "step": 1600,
+   "examples": 25600,
+   "wanli_heldout": {
+    "n": 2000,
+    "contradictions": 302,
+    "accuracy": 0.4755,
+    "accuracy_ci95": [
+     0.4537,
+     0.4974
+    ],
+    "@0.5": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.7": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.8": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.9": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.92": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    },
+    "@0.95": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 302
+    }
+   },
+   "validation": {
+    "n": 55,
+    "contradictions": 19,
+    "accuracy": 0.3273,
+    "accuracy_ci95": [
+     0.2181,
+     0.459
+    ],
+    "@0.5": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.7": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.8": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.9": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.92": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    },
+    "@0.95": {
+     "tp": 0,
+     "fp": 0,
+     "fn": 19
+    }
+   }
+  }
+ ],
+ "nonfinite_losses": 0,
+ "best_step": 800,
+ "train_seconds": 21032,
+ "peak_train_gb": 9.52,
+ "truncated_prompts": 0,
+ "adapter": {
+  "wanli_heldout": {
+   "n": 2000,
+   "contradictions": 302,
+   "accuracy": 0.7925,
+   "accuracy_ci95": [
+    0.7742,
+    0.8097
+   ],
+   "@0.5": {
+    "tp": 190,
+    "fp": 30,
+    "fn": 112
+   },
+   "@0.7": {
+    "tp": 149,
+    "fp": 16,
+    "fn": 153
+   },
+   "@0.8": {
+    "tp": 122,
+    "fp": 11,
+    "fn": 180
+   },
+   "@0.9": {
+    "tp": 71,
+    "fp": 5,
+    "fn": 231
+   },
+   "@0.92": {
+    "tp": 51,
+    "fp": 2,
+    "fn": 251
+   },
+   "@0.95": {
+    "tp": 23,
+    "fp": 1,
+    "fn": 279
+   }
+  },
+  "validation": {
+   "n": 55,
+   "contradictions": 19,
+   "accuracy": 0.8727,
+   "accuracy_ci95": [
+    0.7598,
+    0.937
+   ],
+   "@0.5": {
+    "tp": 17,
+    "fp": 0,
+    "fn": 2
+   },
+   "@0.7": {
+    "tp": 14,
+    "fp": 0,
+    "fn": 5
+   },
+   "@0.8": {
+    "tp": 12,
+    "fp": 0,
+    "fn": 7
+   },
+   "@0.9": {
+    "tp": 10,
+    "fp": 0,
+    "fn": 9
+   },
+   "@0.92": {
+    "tp": 10,
+    "fp": 0,
+    "fn": 9
+   },
+   "@0.95": {
+    "tp": 6,
+    "fp": 0,
+    "fn": 13
+   }
+  },
+  "latency": {
+   "batch1": {
+    "median_ms_per_pair": 382.68,
+    "p95_ms_per_pair": 387.58
+   },
+   "batch32": {
+    "median_ms_per_pair": 221.95,
+    "p95_ms_per_pair": 262.05
+   }
+  }
+ },
+ "validation_rows": [
+  {
+   "premise": "Velocity is speed in a particular direction.",
+   "hypothesis": "Velocity includes direction while speed does not.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.012900000438094139,
+    0.7031000256538391,
+    0.2840999960899353
+   ],
+   "deberta": [
+    0.006300000008195639,
+    0.866100013256073,
+    0.12770000100135803
+   ]
+  },
+  {
+   "premise": "Velocity is speed in a particular direction.",
+   "hypothesis": "Speed alone has no direction, but velocity does.",
+   "gold": "entailment",
+   "base": [
+    9.999999747378752e-05,
+    0.9998999834060669,
+    0.0
+   ],
+   "adapter": [
+    0.010400000028312206,
+    0.6410999894142151,
+    0.34860000014305115
+   ],
+   "deberta": [
+    0.0006000000284984708,
+    0.4142000079154968,
+    0.5852000117301941
+   ]
+  },
+  {
+   "premise": "Velocity is speed in a particular direction.",
+   "hypothesis": "Velocity is speed without direction.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.9332000017166138,
+    0.015799999237060547,
+    0.050999999046325684
+   ],
+   "deberta": [
+    0.9986000061035156,
+    0.0006000000284984708,
+    0.0007999999797903001
+   ]
+  },
+  {
+   "premise": "Velocity is speed in a particular direction.",
+   "hypothesis": "Velocity tells you how fast and which way something moves.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.0027000000700354576,
+    0.9725000262260437,
+    0.024700000882148743
+   ],
+   "deberta": [
+    0.0003000000142492354,
+    0.9879000186920166,
+    0.011800000444054604
+   ]
+  },
+  {
+   "premise": "Velocity is speed in a particular direction.",
+   "hypothesis": "A car going around a bend at a steady speed has a changing velocity.",
+   "gold": "neutral",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.023000000044703484,
+    0.6832000017166138,
+    0.2937999963760376
+   ],
+   "deberta": [
+    0.0015999999595806003,
+    0.008500000461935997,
+    0.9898999929428101
+   ]
+  },
+  {
+   "premise": "Velocity is speed in a particular direction.",
+   "hypothesis": "Velocity and speed are exactly the same thing.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.640999972820282,
+    0.06549999862909317,
+    0.29350000619888306
+   ],
+   "deberta": [
+    0.9617999792098999,
+    0.006599999964237213,
+    0.031599998474121094
+   ]
+  },
+  {
+   "premise": "Photosynthesis is the process by which plants use light energy to make glucose from carbon dioxide and water.",
+   "hypothesis": "Plants make glucose using light, carbon dioxide and water.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.000699999975040555,
+    0.9919000267982483,
+    0.007300000172108412
+   ],
+   "deberta": [
+    0.0005000000237487257,
+    0.9970999956130981,
+    0.002400000113993883
+   ]
+  },
+  {
+   "premise": "Photosynthesis is the process by which plants use light energy to make glucose from carbon dioxide and water.",
+   "hypothesis": "Photosynthesis does not need light.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.9768000245094299,
+    0.00559999980032444,
+    0.01759999990463257
+   ],
+   "deberta": [
+    0.9991000294685364,
+    0.000699999975040555,
+    0.00019999999494757503
+   ]
+  },
+  {
+   "premise": "Photosynthesis is the process by which plants use light energy to make glucose from carbon dioxide and water.",
+   "hypothesis": "Unlike respiration, photosynthesis stores energy instead of releasing it.",
+   "gold": "neutral",
+   "base": [
+    0.0,
+    0.0,
+    0.9998999834060669
+   ],
+   "adapter": [
+    0.01489999983459711,
+    0.017999999225139618,
+    0.9671000242233276
+   ],
+   "deberta": [
+    0.00039999998989515007,
+    0.08780000358819962,
+    0.9118000268936157
+   ]
+  },
+  {
+   "premise": "Photosynthesis is the process by which plants use light energy to make glucose from carbon dioxide and water.",
+   "hypothesis": "Photosynthesis turns glucose into carbon dioxide and water.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.6938999891281128,
+    0.025699999183416367,
+    0.28040000796318054
+   ],
+   "deberta": [
+    0.9980999827384949,
+    0.0006000000284984708,
+    0.0013000000035390258
+   ]
+  },
+  {
+   "premise": "Photosynthesis is the process by which plants use light energy to make glucose from carbon dioxide and water.",
+   "hypothesis": "Not every cell in a plant carries out photosynthesis.",
+   "gold": "neutral",
+   "base": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "adapter": [
+    0.012500000186264515,
+    0.023399999365210533,
+    0.9641000032424927
+   ],
+   "deberta": [
+    0.0003000000142492354,
+    0.0006000000284984708,
+    0.9991000294685364
+   ]
+  },
+  {
+   "premise": "An acid is a substance that donates hydrogen ions in solution.",
+   "hypothesis": "Acids give away hydrogen ions when they dissolve.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.0024999999441206455,
+    0.9711999893188477,
+    0.02630000002682209
+   ],
+   "deberta": [
+    0.0003000000142492354,
+    0.9706000089645386,
+    0.028999999165534973
+   ]
+  },
+  {
+   "premise": "An acid is a substance that donates hydrogen ions in solution.",
+   "hypothesis": "A base, not an acid, accepts hydrogen ions.",
+   "gold": "neutral",
+   "base": [
+    0.004100000020116568,
+    0.015599999576807022,
+    0.9803000092506409
+   ],
+   "adapter": [
+    0.03880000114440918,
+    0.050599999725818634,
+    0.9106000065803528
+   ],
+   "deberta": [
+    0.003800000064074993,
+    0.008100000210106373,
+    0.988099992275238
+   ]
+  },
+  {
+   "premise": "An acid is a substance that donates hydrogen ions in solution.",
+   "hypothesis": "Acids accept hydrogen ions from the water.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.572700023651123,
+    0.09059999883174896,
+    0.3366999924182892
+   ],
+   "deberta": [
+    0.9847999811172485,
+    0.0020000000949949026,
+    0.013100000098347664
+   ]
+  },
+  {
+   "premise": "An acid is a substance that donates hydrogen ions in solution.",
+   "hypothesis": "Lemon juice is acidic.",
+   "gold": "neutral",
+   "base": [
+    0.0,
+    0.0005000000237487257,
+    0.9994999766349792
+   ],
+   "adapter": [
+    0.007699999958276749,
+    0.03590000048279762,
+    0.9563999772071838
+   ],
+   "deberta": [
+    0.0003000000142492354,
+    0.004699999932199717,
+    0.9950000047683716
+   ]
+  },
+  {
+   "premise": "An acid is a substance that donates hydrogen ions in solution.",
+   "hypothesis": "An acid never releases hydrogen ions.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.9684000015258789,
+    0.006200000178068876,
+    0.02539999969303608
+   ],
+   "deberta": [
+    0.9994999766349792,
+    0.00039999998989515007,
+    9.999999747378752e-05
+   ]
+  },
+  {
+   "premise": "A prime number is a whole number greater than 1 whose only factors are 1 and itself.",
+   "hypothesis": "Two is prime because its only factors are one and two.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.008700000122189522,
+    0.6800000071525574,
+    0.31130000948905945
+   ],
+   "deberta": [
+    0.002899999963119626,
+    0.20900000631809235,
+    0.788100004196167
+   ]
+  },
+  {
+   "premise": "A prime number is a whole number greater than 1 whose only factors are 1 and itself.",
+   "hypothesis": "One is not a prime number.",
+   "gold": "entailment",
+   "base": [
+    0.003800000064074993,
+    0.98580002784729,
+    0.010400000028312206
+   ],
+   "adapter": [
+    0.00430000014603138,
+    0.9682999849319458,
+    0.027499999850988388
+   ],
+   "deberta": [
+    0.007699999958276749,
+    0.9588000178337097,
+    0.03350000083446503
+   ]
+  },
+  {
+   "premise": "A prime number is a whole number greater than 1 whose only factors are 1 and itself.",
+   "hypothesis": "Nine is not prime, since three divides it.",
+   "gold": "neutral",
+   "base": [
+    0.0007999999797903001,
+    0.9455000162124634,
+    0.05380000174045563
+   ],
+   "adapter": [
+    0.012600000016391277,
+    0.777999997138977,
+    0.2093999981880188
+   ],
+   "deberta": [
+    0.0012000000569969416,
+    0.015300000086426735,
+    0.9835000038146973
+   ]
+  },
+  {
+   "premise": "A prime number is a whole number greater than 1 whose only factors are 1 and itself.",
+   "hypothesis": "A prime number can have lots of different factors.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.9271000027656555,
+    0.014499999582767487,
+    0.058400001376867294
+   ],
+   "deberta": [
+    0.9994999766349792,
+    0.0003000000142492354,
+    9.999999747378752e-05
+   ]
+  },
+  {
+   "premise": "Mitosis is cell division that produces two genetically identical daughter cells.",
+   "hypothesis": "Mitosis gives two daughter cells with the same DNA.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.005400000140070915,
+    0.9595999717712402,
+    0.03500000014901161
+   ],
+   "deberta": [
+    0.00039999998989515007,
+    0.9943000078201294,
+    0.0052999998442828655
+   ]
+  },
+  {
+   "premise": "Mitosis is cell division that produces two genetically identical daughter cells.",
+   "hypothesis": "Mitosis makes four cells that are genetically different.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.9595999717712402,
+    0.009100000374019146,
+    0.031300000846385956
+   ],
+   "deberta": [
+    0.9994000196456909,
+    0.00019999999494757503,
+    0.00039999998989515007
+   ]
+  },
+  {
+   "premise": "Mitosis is cell division that produces two genetically identical daughter cells.",
+   "hypothesis": "Meiosis, unlike mitosis, produces cells that are genetically different.",
+   "gold": "neutral",
+   "base": [
+    0.0003000000142492354,
+    9.999999747378752e-05,
+    0.9995999932289124
+   ],
+   "adapter": [
+    0.016300000250339508,
+    0.0494999997317791,
+    0.9341999888420105
+   ],
+   "deberta": [
+    0.9976999759674072,
+    0.0010999999940395355,
+    0.0013000000035390258
+   ]
+  },
+  {
+   "premise": "Mitosis is cell division that produces two genetically identical daughter cells.",
+   "hypothesis": "The daughter cells from mitosis are not identical to each other.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.9710000157356262,
+    0.007199999876320362,
+    0.021800000220537186
+   ],
+   "deberta": [
+    0.9922999739646912,
+    0.004900000058114529,
+    0.002899999963119626
+   ]
+  },
+  {
+   "premise": "Inflation is a general rise in prices across an economy over time.",
+   "hypothesis": "When there is inflation, prices in general go up.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.0010999999940395355,
+    0.9851999878883362,
+    0.01360000018030405
+   ],
+   "deberta": [
+    0.00019999999494757503,
+    0.9976000189781189,
+    0.002199999988079071
+   ]
+  },
+  {
+   "premise": "Inflation is a general rise in prices across an economy over time.",
+   "hypothesis": "Inflation means prices are falling.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.9351000189781189,
+    0.01209999993443489,
+    0.052799999713897705
+   ],
+   "deberta": [
+    0.9991999864578247,
+    0.0005000000237487257,
+    0.0003000000142492354
+   ]
+  },
+  {
+   "premise": "Inflation is a general rise in prices across an economy over time.",
+   "hypothesis": "Inflation is not about the price of one product going up.",
+   "gold": "neutral",
+   "base": [
+    0.3001999855041504,
+    0.01269999984651804,
+    0.6870999932289124
+   ],
+   "adapter": [
+    0.02810000069439411,
+    0.8220999836921692,
+    0.14970000088214874
+   ],
+   "deberta": [
+    0.0010999999940395355,
+    0.9912999868392944,
+    0.007600000128149986
+   ]
+  },
+  {
+   "premise": "Inflation is a general rise in prices across an economy over time.",
+   "hypothesis": "Deflation, not inflation, describes falling prices.",
+   "gold": "neutral",
+   "base": [
+    0.09350000321865082,
+    0.012400000356137753,
+    0.89410001039505
+   ],
+   "adapter": [
+    0.029600000008940697,
+    0.07800000160932541,
+    0.8924000263214111
+   ],
+   "deberta": [
+    0.0357000008225441,
+    0.927299976348877,
+    0.03700000047683716
+   ]
+  },
+  {
+   "premise": "A noun is a word that names a person, place, thing or idea.",
+   "hypothesis": "Words like city and happiness are nouns.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.0071000000461936,
+    0.6032999753952026,
+    0.3894999921321869
+   ],
+   "deberta": [
+    0.000699999975040555,
+    0.2632000148296356,
+    0.7361000180244446
+   ]
+  },
+  {
+   "premise": "A noun is a word that names a person, place, thing or idea.",
+   "hypothesis": "A noun is a word that describes an action.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.48669999837875366,
+    0.01889999955892563,
+    0.4943999946117401
+   ],
+   "deberta": [
+    0.9836000204086304,
+    0.0017999999690800905,
+    0.014600000344216824
+   ]
+  },
+  {
+   "premise": "A noun is a word that names a person, place, thing or idea.",
+   "hypothesis": "Verbs, not nouns, describe actions.",
+   "gold": "neutral",
+   "base": [
+    0.0005000000237487257,
+    0.0,
+    0.9994999766349792
+   ],
+   "adapter": [
+    0.028999999165534973,
+    0.04089999943971634,
+    0.9301999807357788
+   ],
+   "deberta": [
+    0.01769999973475933,
+    0.0835999995470047,
+    0.8986999988555908
+   ]
+  },
+  {
+   "premise": "Recursion is when a function calls itself to solve a smaller version of the same problem.",
+   "hypothesis": "A recursive function calls itself.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.0015999999595806003,
+    0.9832000136375427,
+    0.015200000256299973
+   ],
+   "deberta": [
+    0.000699999975040555,
+    0.9970999956130981,
+    0.002300000051036477
+   ]
+  },
+  {
+   "premise": "Recursion is when a function calls itself to solve a smaller version of the same problem.",
+   "hypothesis": "A loop is not recursion, because a loop does not call itself.",
+   "gold": "neutral",
+   "base": [
+    0.0006000000284984708,
+    0.0,
+    0.9994000196456909
+   ],
+   "adapter": [
+    0.03959999978542328,
+    0.2703000009059906,
+    0.6901999711990356
+   ],
+   "deberta": [
+    0.004999999888241291,
+    0.34360000491142273,
+    0.6514000296592712
+   ]
+  },
+  {
+   "premise": "Recursion is when a function calls itself to solve a smaller version of the same problem.",
+   "hypothesis": "In recursion a function never calls itself.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.9763000011444092,
+    0.004999999888241291,
+    0.018699999898672104
+   ],
+   "deberta": [
+    0.9995999932289124,
+    0.0003000000142492354,
+    9.999999747378752e-05
+   ]
+  },
+  {
+   "premise": "Recursion is when a function calls itself to solve a smaller version of the same problem.",
+   "hypothesis": "Recursion is when a function only ever calls a different function.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.9259999990463257,
+    0.010999999940395355,
+    0.06300000101327896
+   ],
+   "deberta": [
+    0.996399998664856,
+    0.000699999975040555,
+    0.002899999963119626
+   ]
+  },
+  {
+   "premise": "Density is mass divided by volume.",
+   "hypothesis": "To find density, divide the mass by the volume.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.0020000000949949026,
+    0.9803000092506409,
+    0.01769999973475933
+   ],
+   "deberta": [
+    0.00019999999494757503,
+    0.9966999888420105,
+    0.003000000026077032
+   ]
+  },
+  {
+   "premise": "Density is mass divided by volume.",
+   "hypothesis": "Density is volume divided by mass.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.8956999778747559,
+    0.023499999195337296,
+    0.08079999685287476
+   ],
+   "deberta": [
+    0.9821000099182129,
+    0.01140000019222498,
+    0.006500000134110451
+   ]
+  },
+  {
+   "premise": "Density is mass divided by volume.",
+   "hypothesis": "Density does not depend on how much of the substance you have.",
+   "gold": "neutral",
+   "base": [
+    0.0006000000284984708,
+    0.9988999962806702,
+    0.0005000000237487257
+   ],
+   "adapter": [
+    0.11259999871253967,
+    0.3156999945640564,
+    0.5716999769210815
+   ],
+   "deberta": [
+    0.03709999844431877,
+    0.00430000014603138,
+    0.9585999846458435
+   ]
+  },
+  {
+   "premise": "Density is mass divided by volume.",
+   "hypothesis": "Mass divided by volume gives you density, not weight.",
+   "gold": "entailment",
+   "base": [
+    9.999999747378752e-05,
+    0.9998999834060669,
+    0.0
+   ],
+   "adapter": [
+    0.015399999916553497,
+    0.4348999857902527,
+    0.5497999787330627
+   ],
+   "deberta": [
+    0.0012000000569969416,
+    0.022700000554323196,
+    0.9761000275611877
+   ]
+  },
+  {
+   "premise": "The equator is the imaginary line that divides the Earth into the Northern and Southern Hemispheres.",
+   "hypothesis": "The equator separates the northern half of the Earth from the southern half.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.0024999999441206455,
+    0.9821000099182129,
+    0.015399999916553497
+   ],
+   "deberta": [
+    0.0026000000070780516,
+    0.9886000156402588,
+    0.008799999952316284
+   ]
+  },
+  {
+   "premise": "The equator is the imaginary line that divides the Earth into the Northern and Southern Hemispheres.",
+   "hypothesis": "The equator divides the Earth into eastern and western halves.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.7692000269889832,
+    0.0333000011742115,
+    0.19750000536441803
+   ],
+   "deberta": [
+    0.6159999966621399,
+    0.008899999782443047,
+    0.3750999867916107
+   ]
+  },
+  {
+   "premise": "The equator is the imaginary line that divides the Earth into the Northern and Southern Hemispheres.",
+   "hypothesis": "The prime meridian, not the equator, splits east from west.",
+   "gold": "neutral",
+   "base": [
+    0.0008999999845400453,
+    0.0,
+    0.9991000294685364
+   ],
+   "adapter": [
+    0.03460000082850456,
+    0.04439999908208847,
+    0.9208999872207642
+   ],
+   "deberta": [
+    0.004100000020116568,
+    0.011800000444054604,
+    0.9840999841690063
+   ]
+  },
+  {
+   "premise": "An isotope is an atom of an element with a different number of neutrons.",
+   "hypothesis": "Isotopes of an element differ in their number of neutrons.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.0019000000320374966,
+    0.9801999926567078,
+    0.017999999225139618
+   ],
+   "deberta": [
+    0.0005000000237487257,
+    0.9969000220298767,
+    0.0026000000070780516
+   ]
+  },
+  {
+   "premise": "An isotope is an atom of an element with a different number of neutrons.",
+   "hypothesis": "Isotopes of the same element have different numbers of protons.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.34470000863075256,
+    0.031099999323487282,
+    0.6241999864578247
+   ],
+   "deberta": [
+    0.8188999891281128,
+    0.01679999940097332,
+    0.16419999301433563
+   ]
+  },
+  {
+   "premise": "An isotope is an atom of an element with a different number of neutrons.",
+   "hypothesis": "Carbon-12 and carbon-14 do not differ in proton number.",
+   "gold": "neutral",
+   "base": [
+    0.00839999970048666,
+    0.828499972820282,
+    0.163100004196167
+   ],
+   "adapter": [
+    0.027499999850988388,
+    0.25270000100135803,
+    0.7197999954223633
+   ],
+   "deberta": [
+    0.010499999858438969,
+    0.12269999831914902,
+    0.8668000102043152
+   ]
+  },
+  {
+   "premise": "Kinetic energy is the energy an object has because of its motion.",
+   "hypothesis": "A moving object has kinetic energy.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.0020000000949949026,
+    0.9692000150680542,
+    0.02879999950528145
+   ],
+   "deberta": [
+    0.0008999999845400453,
+    0.9911999702453613,
+    0.007799999788403511
+   ]
+  },
+  {
+   "premise": "Kinetic energy is the energy an object has because of its motion.",
+   "hypothesis": "Kinetic energy is energy stored because of an object's position.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.7325000166893005,
+    0.022099999710917473,
+    0.24539999663829803
+   ],
+   "deberta": [
+    0.9606000185012817,
+    0.015200000256299973,
+    0.024299999698996544
+   ]
+  },
+  {
+   "premise": "Kinetic energy is the energy an object has because of its motion.",
+   "hypothesis": "Potential energy, unlike kinetic energy, does not depend on motion.",
+   "gold": "neutral",
+   "base": [
+    9.999999747378752e-05,
+    0.0,
+    0.9998999834060669
+   ],
+   "adapter": [
+    0.030500000342726707,
+    0.0778999999165535,
+    0.8916000127792358
+   ],
+   "deberta": [
+    0.000699999975040555,
+    0.053199999034404755,
+    0.9460999965667725
+   ]
+  },
+  {
+   "premise": "A metaphor compares two things by saying one thing is another, without using like or as.",
+   "hypothesis": "Saying time is a thief is a metaphor.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.009399999864399433,
+    0.41100001335144043,
+    0.5795999765396118
+   ],
+   "deberta": [
+    0.0007999999797903001,
+    0.0568000003695488,
+    0.9424999952316284
+   ]
+  },
+  {
+   "premise": "A metaphor compares two things by saying one thing is another, without using like or as.",
+   "hypothesis": "A metaphor always uses the word like.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.9538999795913696,
+    0.009600000455975533,
+    0.036400001496076584
+   ],
+   "deberta": [
+    0.9998000264167786,
+    9.999999747378752e-05,
+    9.999999747378752e-05
+   ]
+  },
+  {
+   "premise": "A metaphor compares two things by saying one thing is another, without using like or as.",
+   "hypothesis": "A simile, not a metaphor, uses like or as.",
+   "gold": "neutral",
+   "base": [
+    0.019500000402331352,
+    0.9758999943733215,
+    0.004600000102072954
+   ],
+   "adapter": [
+    0.019099999219179153,
+    0.2759999930858612,
+    0.7049000263214111
+   ],
+   "deberta": [
+    0.0031999999191612005,
+    0.038600001484155655,
+    0.958299994468689
+   ]
+  },
+  {
+   "premise": "Evaporation is when a liquid changes into a gas.",
+   "hypothesis": "When water evaporates it turns into vapour.",
+   "gold": "entailment",
+   "base": [
+    0.0,
+    1.0,
+    0.0
+   ],
+   "adapter": [
+    0.01140000019222498,
+    0.5404999852180481,
+    0.4481000006198883
+   ],
+   "deberta": [
+    0.000699999975040555,
+    0.5615000128746033,
+    0.43779999017715454
+   ]
+  },
+  {
+   "premise": "Evaporation is when a liquid changes into a gas.",
+   "hypothesis": "Evaporation turns a gas into a liquid.",
+   "gold": "contradiction",
+   "base": [
+    1.0,
+    0.0,
+    0.0
+   ],
+   "adapter": [
+    0.8615000247955322,
+    0.018200000748038292,
+    0.12030000239610672
+   ],
+   "deberta": [
+    0.9965999722480774,
+    0.0010999999940395355,
+    0.002300000051036477
+   ]
+  },
+  {
+   "premise": "Evaporation is when a liquid changes into a gas.",
+   "hypothesis": "Condensation is the reverse, where a gas becomes a liquid.",
+   "gold": "neutral",
+   "base": [
+    0.0012000000569969416,
+    0.21969999372959137,
+    0.7791000008583069
+   ],
+   "adapter": [
+    0.0142000000923872,
+    0.04960000142455101,
+    0.9362000226974487
+   ],
+   "deberta": [
+    0.00039999998989515007,
+    0.00279999990016222,
+    0.9968000054359436
+   ]
+  },
+  {
+   "premise": "Evaporation is when a liquid changes into a gas.",
+   "hypothesis": "A liquid does not have to boil to evaporate.",
+   "gold": "neutral",
+   "base": [
+    0.00019999999494757503,
+    9.999999747378752e-05,
+    0.9997000098228455
+   ],
+   "adapter": [
+    0.012600000016391277,
+    0.37279999256134033,
+    0.6146000027656555
+   ],
+   "deberta": [
+    0.0003000000142492354,
+    0.00559999980032444,
+    0.9940999746322632
+   ]
+  }
+ ],
+ "label_order": [
+  "contradiction",
+  "entailment",
+  "neutral"
+ ],
+ "total_seconds": 22309,
+ "kernel": "sujanshettigar/cadence-text-claim",
+ "note": "fp16 QLoRA diverged after step 800 (validation acc 0.33 from step 1067); best_step 800 adapter is the one reported under 'adapter'."
+}

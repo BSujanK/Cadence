@@ -37,18 +37,30 @@ Chosen for accuracy first, then reliability (timestamps, calibrated scores, dete
 | Speech, first pass | [Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0), 2B | Lowest Open ASR mean WER among models with built-in word timestamps: 4.97 over 9 sets, AMI 6.52, Earnings-22 4.27. 3,969x real time on one H100 with timestamps, so a 60-minute lesson takes about a second. No keyword biasing. | Apache 2.0 |
 | Speech, second listen with the glossary | [Nemotron 3.5 Transcribe 30B-A4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B), FP8 | Takes context terms in the prompt, gives word timestamps, handles up to an hour per request. Mean WER 4.71 on its own card; Cohere's card lists it at 6.13 on a set that includes two hidden tests, so the two cards are not comparable. | OpenMDW-1.1, not yet read |
 | Second listen in the build stage | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) with NeMo phrase boosting | Runs and fine-tunes on a Kaggle T4, has word timestamps, and the card states CC-BY-4.0. Nemotron returns only if a 48 GB+ GPU becomes available. | CC-BY-4.0 |
-| Claim checking, grammar, comment tone | Gemma 4 12B instruct, one LoRA adapter per task, served together | One backbone fine-tuned for all three text tasks. LLM judges lead the fact-checking benchmarks (the app's own 7B judge caught 19 of 19 contradictions where the shipped encoder caught 14). The 12B is the largest Gemma 4 that should fit QLoRA on a 16 GB Kaggle T4 (estimate from its 11.95B parameters at 4 bits; step 2b checks it, and that the instruct checkpoint is published). Separate adapters avoid the interference reported for one shared multi-task adapter. | Apache 2.0 |
+| Claim checking | [DeBERTa-v3-large MNLI/FEVER/ANLI/LING/WANLI](https://huggingface.co/MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli), ONNX on GPU | Measured on a Kaggle T4 (2026-12-18, `ml/results/text_claim.json`): WANLI held-out accuracy 0.786 [0.767, 0.803] against 0.793 [0.774, 0.810] for the Gemma 4 12B claim adapter, so no difference, at 3.5 ms per pair in batches of 32 against 222 ms. The encoder wins on latency at equal accuracy. | MIT |
+| Grammar, comment tone | Open: Gemma 4 12B LoRA adapters against encoder or seq2seq baselines | Each task keeps Gemma only if it beats the small-model baseline by more than the interval, because the claim run showed Gemma costs 60x the latency per item. | Apache 2.0 |
 | Body and hand keypoints | RTMW-l 384x288 (MMPose), ONNX on GPU | Whole-body keypoints with hand AP 66.3 on COCO-WholeBody, above DWPose-l (62.1). Batches on GPU, where MediaPipe has no Windows or server GPU path. | MMPose licence to confirm |
 | Gesture phases | Small ST-GCN + transformer over RTMW keypoints, trained on Kaggle | Published co-speech detectors of this shape reach stroke F1 58.4, gesture-unit F1 67.2. Output is "gesturing / pointing / still" segments, not emotion. | Own model; GRW data licence to confirm |
 | Voice pitch | Praat autocorrelation (unchanged), CPU | 1.4% of the pass on the workstation; no model beats it on cost. | unchanged |
 | Note matching | all-MiniLM-L6-v2 (unchanged), CPU | Retrieval only; no accuracy problem reported. | Apache 2.0 |
+
+Speech measured on a Kaggle T4 on 2026-12-18 (`ml/results/asr_gpu.json`, Whisper normaliser, 1,000-resample bootstrap; TED-LIUM 3 test, AMI IHM and Earnings-22 samples of about an hour each):
+
+| Model | TED-LIUM WER | AMI WER | Earnings-22 WER | Speed on T4 (x real time) | Glossary-term recall (TED) |
+|---|---|---|---|---|---|
+| Cohere Transcribe 2.0, verbatim mode | **1.95%** [1.6, 2.3] | **7.44%** [6.7, 8.2] | **13.2%** [11.4, 15.3] | 58-66 | 0.938 |
+| Cohere Transcribe 2.0 Nano, verbatim | 2.05% | 8.79% | 14.4% | 106-126 | 0.919 |
+| Parakeet TDT 0.6B v3, boost 1.0 | 2.56% | 10.1% (no boost) | 15.8% (no boost) | 141-150 | **0.952** |
+| Whisper large-v3-turbo (faster-whisper, CUDA) | 2.59% | 14.9% | 17.2% | 8-25 | 0.938 |
+
+So the first pass is Cohere 2.0 in verbatim mode, and the second listen is Parakeet with boost 1.0: it raises term recall from 0.916 to 0.952 with WER unchanged. Boost 2.0 reaches 0.966 recall but WER rises to 2.80%. Nano is the fallback when GPU memory is short (2.5-5.6 GB against 5.7-8.8 GB).
 
 Gemma 4 E2B/E4B and the omni models were rejected as the single model for everything: Gemma 4 hears 30 s of audio per call and has no word timestamps, and Qwen3-Omni needs about 79 GB for 15 s of video. Speech and vision stay with specialist models; the "one fine-tuned model" is the text backbone.
 
 What would change these picks:
 
 - **Second listen.** If the OpenMDW-1.1 text forbids hosted commercial use, or Nemotron adds less than 1 point of glossary-term recall over Cohere alone on the lecture evaluation set, drop the second listen to Parakeet with boosting or remove it.
-- **Text backbone.** If the claim-check adapter does not beat DeBERTa-v3-large by more than the confidence interval on the 300-pair test, ship the encoder for that task and keep Gemma for the other two.
+- **Text backbone.** Settled for claim checking on 2026-12-18: the adapter tied DeBERTa-v3-large on WANLI held-out (2,000 pairs) and was 60x slower, so the encoder ships and no test look was spent. The fp16 QLoRA run also diverged after step 800 (validation accuracy fell to 0.33), so any further Gemma adapter needs bf16-free stabilisers (lower LR, loss-scale floor, early stop on validation).
 - **Training on Kaggle.** If QLoRA of the 12B does not train in fp16 on a T4, train Gemma 4 E4B adapters instead and accept the accuracy cost.
 
 ## 3. Decisions that are expensive to reverse
