@@ -501,7 +501,7 @@ def test_account_events_are_audited_newest_first(client):
     assert items[0]["id"] > items[1]["id"] and isinstance(items[0]["at"], int)
 
 
-def test_member_events_are_audited(client):
+def test_member_events_are_audited_and_keep_the_actor_after_deletion(client):
     signup(client, "boss")
     member = add_teacher(client)
     teacher, _ = first_sign_in()
@@ -514,9 +514,9 @@ def test_member_events_are_audited(client):
     assert rows[:5] == [
         ("member_removed", "boss", second["id"], {"name": "teach2"}),
         ("member_created", "boss", second["id"], {"name": "teach2"}),
-        ("account_deleted", None, member["id"], {"name": "teach"}),
-        ("password_changed", None, None, {}),
-        ("sign_in", None, None, {}),
+        ("account_deleted", "teach", member["id"], {"name": "teach"}),
+        ("password_changed", "teach", None, {}),
+        ("sign_in", "teach", None, {}),
     ]
 
 

@@ -1562,8 +1562,9 @@ function App() {
             </h3>
             <p>
               We sign you out after 12 hours. Your recordings stay on this
-              computer until you remove them in Lessons. That won’t delete
-              downloads or backups.
+              computer until you remove them in Lessons or they reach the
+              workspace’s retention period. That won’t delete downloads or
+              backups.
               {session.role === "teacher" &&
                 " Your lessons are private to you: your workspace admin can’t open them."}
             </p>

@@ -122,7 +122,7 @@ def upgrade():
     op.execute(f"grant update (state, retention_days) on tenants to {role}")
     op.execute("create index lessons_created on lessons(created)")
     op.execute(
-        "alter table audit add column detail jsonb not null default '{}',"
+        "alter table audit add column detail jsonb not null default '{}', add column actor text,"
         " add constraint audit_action check (action in ("
         + ", ".join(f"'{a}'" for a in ACTIONS)
         + "))"
@@ -151,7 +151,9 @@ def downgrade():
     op.execute("alter table lessons drop column consented, drop column consent")
     op.execute(f"grant update, delete on audit to {first.app_role()}")
     op.execute("drop index audit_newest")
-    op.execute("alter table audit drop constraint audit_action, drop column detail")
+    op.execute(
+        "alter table audit drop constraint audit_action, drop column detail, drop column actor"
+    )
     op.execute("drop index lessons_created")
     op.execute(
         f"revoke update (state, retention_days) on tenants from {first.app_role()}"

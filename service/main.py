@@ -74,9 +74,10 @@ def fail(n, msg):
 
 
 def record(c, person, action, target=None, **detail):
+    """The actor's name is copied, so the entry still says who acted after their account is deleted."""
     c.execute(
-        "insert into audit(tenant_id,user_id,action,target,detail) values(%s,%s,%s,%s,%s)",
-        (person["tenant"], person["id"], action, target, Jsonb(detail)),
+        "insert into audit(tenant_id,user_id,actor,action,target,detail) values(%s,%s,%s,%s,%s,%s)",
+        (person["tenant"], person["id"], person["name"], action, target, Jsonb(detail)),
     )
 
 
@@ -414,7 +415,8 @@ def login(body: Login, request: Request):
         hashed = ph.hash(body.password)
         extra["recovery"] = recovery_code()
         recovery = ph.hash(plain(extra["recovery"]))
-        owner, tenant = uuid.uuid4(), uuid.uuid4()
+        person = {"id": uuid.uuid4(), "tenant": uuid.uuid4(), "name": body.name}
+        owner, tenant = person["id"], person["tenant"]
         # A solo teacher is a tenant of one; a taken name rolls the new tenant back.
         with db(True, tenant) as c:
             c.execute("insert into tenants(id,name) values(%s,%s)", (tenant, body.name))
@@ -433,22 +435,22 @@ def login(body: Login, request: Request):
                 ph.hash(body.password)
                 fail(401, "Check your username and password.")
             ph.verify(r["secret"], body.password)
-            owner, tenant = r["id"], r["tenant"]
+            person = r
             release(name, stamp)
             extra = {"role": r["role"], "change": r["must_change"]}
         except VerificationError:
             fail(401, "Check your username and password.")
-    return begin(request, owner, tenant, {"name": body.name, **extra})
+    return begin(request, person, {"name": body.name, **extra})
 
 
-def begin(request, owner, tenant, body):
+def begin(request, person, body):
     secret = secrets.token_urlsafe(32)
-    with db(True, tenant) as c:
+    with db(True, person["tenant"]) as c:
         c.execute(
             "insert into sessions(digest,user_id,tenant_id,expires) values(%s,%s,%s,now()+interval '12 hours')",
-            (digest(secret), owner, tenant),
+            (digest(secret), person["id"], person["tenant"]),
         )
-        record(c, {"id": owner, "tenant": tenant}, "sign_in")
+        record(c, person, "sign_in")
     res = JSONResponse(body)
     res.set_cookie(
         cookie(request), secret, httponly=True, samesite="strict", max_age=43200
@@ -483,8 +485,7 @@ def recover(body: Recover, request: Request):
         record(c, r, "recovery_used")
     return begin(
         request,
-        r["id"],
-        r["tenant"],
+        r,
         {"name": r["name"], "role": r["role"], "change": False, "recovery": code},
     )
 
@@ -1286,9 +1287,8 @@ def audit(
 ):
     with db(tenant=person["tenant"]) as c:
         rows = c.execute(
-            """select a.id,extract(epoch from a.at)::bigint at,a.action,a.target::text target,a.detail,u.name actor
-            from audit a left join users u on u.id=a.user_id
-            where %s::bigint is null or a.id<%s order by a.id desc limit 51""",
+            """select id,extract(epoch from at)::bigint at,actor,action,target::text target,detail from audit
+            where %s::bigint is null or id<%s order by id desc limit 51""",
             (before, before),
         ).fetchall()
     return {"items": rows[:50], "next": rows[49]["id"] if len(rows) > 50 else None}

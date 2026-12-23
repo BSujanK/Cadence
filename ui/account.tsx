@@ -490,12 +490,7 @@ export function AuditLog({ run }: { run: Run }) {
                     })}
                   </time>
                 </td>
-                <td>
-                  {e.actor ??
-                    (e.action === "lesson_deleted"
-                      ? "Cadence"
-                      : "Deleted account")}
-                </td>
+                <td>{e.actor ?? "Cadence"}</td>
                 <td>
                   {describe(e)}
                   {e.target && !(e.action in describedByName) && (
