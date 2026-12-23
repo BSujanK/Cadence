@@ -248,6 +248,11 @@ class NewMember(BaseModel):
     password: str = Field(min_length=12, max_length=128)
 
 
+class Confirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=1, max_length=128)
+
+
 class NewPassword(BaseModel):
     model_config = ConfigDict(extra="forbid")
     current: str = Field(min_length=1, max_length=128)
@@ -571,6 +576,58 @@ def remove_member(c, uid):
         "update lessons set state='deleting' where owner_id=%s and state<>'deleting'",
         (uid,),
     )
+
+
+def remove_workspace(c, tenant):
+    c.execute("update tenants set state='deleting' where id=%s", (tenant,))
+    c.execute(
+        "update users set state='deleting' where tenant_id=%s and state='active'",
+        (tenant,),
+    )
+    c.execute("delete from sessions where tenant_id=%s", (tenant,))
+    c.execute(
+        "update jobs set state='cancelled',lease_until=null,updated=now()"
+        " where tenant_id=%s and state in ('queued','running')",
+        (tenant,),
+    )
+    c.execute(
+        "update lessons set state='deleting' where tenant_id=%s and state<>'deleting'",
+        (tenant,),
+    )
+
+
+def gone(request):
+    live.close(login=digest(token(request)))
+    response = JSONResponse({"queued": True})
+    response.delete_cookie(cookie(request))
+    return response
+
+
+@app.delete("/api/account")
+def delete_account(body: Confirm, request: Request, person=_AUTH):
+    check_password(person, body.password, "Check your password.")
+    with db(True, person["tenant"]) as c:
+        if person["role"] != "admin":
+            remove_member(c, person["id"])
+        elif c.execute(
+            "select 1 from users where state='active' and id<>%s limit 1",
+            (person["id"],),
+        ).fetchone():
+            fail(
+                409,
+                "Remove the other members first, or delete the whole workspace.",
+            )
+        else:
+            remove_workspace(c, person["tenant"])
+    return gone(request)
+
+
+@app.delete("/api/workspace")
+def delete_workspace(body: Confirm, request: Request, person=_ADMIN):
+    check_password(person, body.password, "Check your password.")
+    with db(True, person["tenant"]) as c:
+        remove_workspace(c, person["tenant"])
+    return gone(request)
 
 
 MEMBER = "select id::text id,name,role,must_change pending,extract(epoch from created)::bigint created from users"

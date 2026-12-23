@@ -313,3 +313,78 @@ def test_other_workspace_cannot_list_or_remove_members(client, admin):
     assert admin.execute(
         "select state from users where id=%s", (member["id"],)
     ).fetchone() == {"state": "active"}
+
+
+def sweep_all():
+    for _ in range(3):
+        data.sweep()
+
+
+def test_teacher_deletes_their_own_account_and_lessons(client, admin):
+    signup(client)
+    add_teacher(client)
+    teacher, _ = first_sign_in()
+    owner = account("teach")
+    uid = insert(teacher, owner)
+    mine = insert(client, account(client.get("/api/session").json()["name"]))
+    wrong = teacher.request("DELETE", "/api/account", json={"password": "nope nope"})
+    assert wrong.status_code == 403
+    assert teacher.get("/api/lesson/" + uid).status_code == 200
+    r = teacher.request("DELETE", "/api/account", json={"password": "my own password"})
+    assert r.json() == {"queued": True}
+    assert teacher.get("/api/session").json()["name"] is None
+    sweep_all()
+    assert not admin.execute("select 1 from lessons where id=%s", (uid,)).fetchone()
+    assert not admin.execute("select 1 from users where subject='teach'").fetchone()
+    assert data.store.size(play(uid, owner)) is None
+    assert client.get("/api/lesson/" + mine).status_code == 200
+    names = [m["name"] for m in client.get("/api/members").json()["items"]]
+    assert "teach" not in names and len(names) == 1
+
+
+def test_admin_alone_deleting_their_account_deletes_the_workspace(client, admin):
+    signup(client, "solo", "solo password")
+    owner = account("solo")
+    uid = insert(client, owner)
+    r = client.request("DELETE", "/api/account", json={"password": "x"})
+    assert r.status_code == 403
+    r = client.request("DELETE", "/api/account", json={"password": "solo password"})
+    assert r.status_code == 200
+    sweep_all()
+    assert not admin.execute(
+        "select 1 from tenants where id=%s", (owner["tenant"],)
+    ).fetchone()
+    assert data.store.size(play(uid, owner)) is None
+    signup(browser(), "solo")
+
+
+def test_admin_with_members_must_delete_the_whole_workspace(client, admin):
+    signup(client, "head", "head password 1")
+    add_teacher(client)
+    teacher, _ = first_sign_in()
+    owner = account("teach")
+    uid = insert(teacher, owner)
+    r = client.request("DELETE", "/api/account", json={"password": "head password 1"})
+    assert r.status_code == 409
+    other = browser()
+    signup(other)
+    theirs = insert(other, account(other.get("/api/session").json()["name"]))
+    assert (
+        teacher.request(
+            "DELETE", "/api/workspace", json={"password": "my own password"}
+        ).status_code
+        == 403
+    )
+    r = client.request("DELETE", "/api/workspace", json={"password": "head password 1"})
+    assert r.json() == {"queued": True}
+    assert teacher.get("/api/session").json()["name"] is None
+    assert client.get("/api/session").json()["name"] is None
+    sweep_all()
+    assert not admin.execute(
+        "select 1 from tenants where id=%s", (owner["tenant"],)
+    ).fetchone()
+    assert not admin.execute(
+        "select 1 from users where tenant_id=%s", (owner["tenant"],)
+    ).fetchone()
+    assert data.store.size(play(uid, owner)) is None
+    assert other.get("/api/lesson/" + theirs).status_code == 200

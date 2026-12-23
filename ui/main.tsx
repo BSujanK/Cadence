@@ -66,7 +66,7 @@ import {
   type Reply,
 } from "./api";
 import { LessonForm, FeedbackForm, Login, Modal, Pending } from "./forms";
-import { PasswordForm, RecoveryCode, Members } from "./account";
+import { PasswordForm, RecoveryCode, Members, DeleteForm } from "./account";
 import { Player } from "./Player";
 import { Transcript } from "./Transcript";
 
@@ -124,6 +124,8 @@ type Dialog =
   | "Change password"
   | "Recovery code"
   | "Members"
+  | "Delete account"
+  | "Delete workspace"
   | "Class check-in"
   | "Export lesson";
 const disconnected =
@@ -1570,7 +1572,42 @@ function App() {
               <LogOut />
               Sign out
             </button>
+            {session.role === "admin" ? (
+              <button
+                className="danger text"
+                onClick={() => open("Delete workspace")}
+              >
+                <Trash2 />
+                Delete the workspace and all its data
+              </button>
+            ) : (
+              <button
+                className="danger text"
+                onClick={() => open("Delete account")}
+              >
+                <Trash2 />
+                Delete my account and all my data
+              </button>
+            )}
           </div>
+        );
+      case "Delete account":
+      case "Delete workspace":
+        return (
+          <DeleteForm
+            workspace={dialog === "Delete workspace"}
+            submit={(password) =>
+              task(async () => {
+                await api(
+                  dialog === "Delete workspace" ? "workspace" : "account",
+                  "DELETE",
+                  { password },
+                );
+                await signedOut();
+                notify("We’re deleting your data now.");
+              })
+            }
+          />
         );
       case "Change password":
         return (

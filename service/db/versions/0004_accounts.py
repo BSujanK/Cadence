@@ -1,4 +1,4 @@
-"""Account recovery codes and workspace members.
+"""Account recovery codes, workspace members and deletion.
 
 Revision ID: 0004
 Revises: 0003
@@ -45,6 +45,8 @@ FUNCTIONS = {
       delete from sessions s where s.expires <= now();
       delete from users u where u.state = 'deleting'
         and not exists (select 1 from lessons l where l.owner_id = u.id);
+      delete from tenants t where t.state = 'deleting'
+        and not exists (select 1 from lessons l where l.tenant_id = t.id);
       -- Jobs before lessons, the order the worker locks them in. This also catches a
       -- lesson that an upload already in flight wrote after its owner was removed.
       update jobs j set state = 'cancelled', lease_until = null, updated = now()
@@ -75,6 +77,10 @@ EARLIER = {
 
 
 def upgrade():
+    role = first.app_role()
+    op.execute("""alter table tenants add column state text not null default 'active'
+      check (state in ('active', 'deleting'))""")
+    op.execute(f"grant update (state) on tenants to {role}")
     op.execute("""alter table users
       add column recovery text,
       add column must_change boolean not null default false,
@@ -90,3 +96,5 @@ def downgrade():
         third.swap(signature, signature, body)
     op.execute("""alter table users
       drop column state, drop column must_change, drop column recovery""")
+    op.execute(f"revoke update (state) on tenants from {first.app_role()}")
+    op.execute("alter table tenants drop column state")

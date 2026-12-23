@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { KeyRound, Copy, Download, UserPlus, UserMinus } from "lucide-react";
+import {
+  KeyRound,
+  Copy,
+  Download,
+  UserPlus,
+  UserMinus,
+  Trash2,
+} from "lucide-react";
 import { api, save } from "./api";
 import "./account.css";
 
@@ -268,5 +275,42 @@ export function Members({ me, run }: { me: string; run: Run }) {
         </button>
       </form>
     </div>
+  );
+}
+export function DeleteForm({
+  workspace,
+  submit,
+}: {
+  workspace: boolean;
+  submit: (password: string) => void;
+}) {
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit(String(new FormData(e.currentTarget).get("password")));
+      }}
+    >
+      <p>
+        {workspace
+          ? "We delete every member’s account and every lesson in this workspace, with its recording, report, transcript and class responses. Everyone is signed out now and we remove the files in the background."
+          : "We delete your account and every lesson you added, with its recording, report, transcript and class responses. You’re signed out now and we remove the files in the background."}{" "}
+        Files you downloaded stay where you saved them. You can’t undo this.
+      </p>
+      <label>
+        Your password
+        <input
+          type="password"
+          name="password"
+          autoComplete="current-password"
+          maxLength={128}
+          required
+        />
+      </label>
+      <button className="danger lineBtn">
+        <Trash2 />
+        {workspace ? "Delete the workspace" : "Delete my account and lessons"}
+      </button>
+    </form>
   );
 }
