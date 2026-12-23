@@ -294,7 +294,17 @@ def test_removing_a_member_signs_them_out_and_deletes_their_data(client, admin):
     add_teacher(client)
 
 
-def test_sweeper_deletes_a_lesson_written_after_its_owner_was_removed(client, admin):
+@pytest.fixture
+def quiet_worker(monkeypatch):
+    """The studio's worker sweeps every second; hand the sweep to the test instead."""
+    sweep = data.sweep
+    monkeypatch.setattr(data, "sweep", lambda: None)
+    return sweep
+
+
+def test_sweeper_deletes_a_lesson_written_after_its_owner_was_removed(
+    client, admin, quiet_worker
+):
     me = signup(client)
     member = add_teacher(client)
     teacher, _ = first_sign_in()
@@ -307,7 +317,7 @@ def test_sweeper_deletes_a_lesson_written_after_its_owner_was_removed(client, ad
     )
     assert jobs_after_one_pass(admin, late) == ["cancelled"]
     for _ in range(3):
-        data.sweep()
+        quiet_worker()
     assert not admin.execute("select 1 from lessons where id=%s", (late,)).fetchone()
     assert not admin.execute("select 1 from users where subject='teach'").fetchone()
 
@@ -422,7 +432,9 @@ def aged(admin, uid, days):
     )
 
 
-def test_sweeper_deletes_lessons_older_than_the_workspace_retention(client, admin):
+def test_sweeper_deletes_lessons_older_than_the_workspace_retention(
+    client, admin, quiet_worker
+):
     signup(client)
     owner = account(client.get("/api/session").json()["name"])
     old = insert(client, owner)
@@ -442,7 +454,8 @@ def test_sweeper_deletes_lessons_older_than_the_workspace_retention(client, admi
         (owner["tenant"], old),
     )
     assert jobs_after_one_pass(admin, old) == ["cancelled"]
-    sweep_all()
+    for _ in range(3):
+        quiet_worker()
     assert not admin.execute("select 1 from lessons where id=%s", (old,)).fetchone()
     assert data.store.size(play(old, owner)) is None
     assert client.get("/api/lesson/" + recent).status_code == 200
