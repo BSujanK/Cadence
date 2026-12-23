@@ -7,11 +7,13 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from service import coach, data, main, signals, text
+from service import coach, data, main, queue, signals, text
 
 
 @pytest.fixture
@@ -453,3 +455,32 @@ def test_import_rejects_a_term_outside_the_lesson(client):
     )
     assert r.status_code == 422 and "vocabulary" in r.json()["detail"]
     assert not client.get("/api/lesson/" + uid).json()["replies"]
+
+
+def test_delete_during_a_worker_write_does_not_deadlock(client, admin, clean):
+    owner = register(client)
+    uid = insert(client, owner)
+    admin.execute("update lessons set state='running' where id=%s", (uid,))
+    job = admin.execute(
+        "insert into jobs(tenant_id,lesson_id,kind,state,attempt,worker,lease_until) values(%s,%s,'analyze','running',1,'w',now()+interval '1 minute') returning *",
+        (owner["tenant"], uid),
+    ).fetchone()
+    with psycopg.connect(clean.app, row_factory=dict_row) as w:
+        w.execute(
+            "select set_config('cadence.tenant',%s,true)", (str(owner["tenant"]),)
+        )
+        assert queue.hold(w, job)
+        with ThreadPoolExecutor(1) as pool:
+            removed = pool.submit(client.delete, "/api/lesson/" + uid)
+            time.sleep(0.5)
+            w.execute(
+                "update lessons set progress=5 where id=%s and state='running'", (uid,)
+            )
+            w.commit()
+            assert removed.result(timeout=20).status_code == 200
+    assert (
+        admin.execute("select state from jobs where id=%s", (job["id"],)).fetchone()[
+            "state"
+        ]
+        == "cancelled"
+    )

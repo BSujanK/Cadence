@@ -760,9 +760,11 @@ def video(uid: str, request: Request):
 @app.delete("/api/lesson/{uid}")
 def remove(uid: str, owner=_AUTH):
     with db(True, owner["tenant"]) as c:
+        # Jobs before the lesson, the order the worker locks them in. A 404 below rolls this back.
+        if data.is_id(uid):
+            queue.cancel(c, uid)
         lesson(c, uid, owner)
         c.execute("update lessons set state='deleting' where id=%s", (uid,))
-        queue.cancel(c, uid)
     live.close(uid=uid)
     return {"queued": True}
 
