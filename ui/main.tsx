@@ -1348,6 +1348,12 @@ function App() {
                   lesson={d}
                   time={time}
                   jump={jump}
+                  correct={
+                    demo
+                      ? undefined
+                      : (items) =>
+                          change("/transcript", "PATCH", { rev: d.rev, items })
+                  }
                   settings={() => open("Class settings")}
                   pulse={() => {
                     switchTab("Class pulse");

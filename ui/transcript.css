@@ -179,6 +179,19 @@
   color: var(--ink);
   font-weight: 550;
 }
+.spoken .unsure {
+  text-decoration: underline dotted #b4590b 2px;
+  text-underline-offset: 3px;
+}
+.correction {
+  display: grid;
+  gap: 8px;
+}
+.correction textarea {
+  font-size: 14px;
+  line-height: 1.5;
+  field-sizing: content;
+}
 .passages .correct {
   min-width: 30px;
   min-height: 30px;
@@ -261,7 +274,20 @@
   .passages .time {
     padding-inline: 2px;
   }
-  .passages .correct {
+  .spoken .unsure {
+  text-decoration: underline dotted #b4590b 2px;
+  text-underline-offset: 3px;
+}
+.correction {
+  display: grid;
+  gap: 8px;
+}
+.correction textarea {
+  font-size: 14px;
+  line-height: 1.5;
+  field-sizing: content;
+}
+.passages .correct {
     min-width: 27px;
     padding: 4px;
   }

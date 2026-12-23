@@ -22,6 +22,9 @@ export type Segment = {
   gap: number;
   rate: number;
   question: boolean;
+  // Each heard word as start, end, text and how sure the recogniser was.
+  words?: [number, number, string, number][];
+  edited?: boolean;
 };
 export type Term = {
   term: string;

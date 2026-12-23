@@ -1,6 +1,9 @@
 import {
+  Fragment,
   memo,
+  type ReactNode,
   type RefObject,
+  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -12,10 +15,11 @@ import {
   Clock3,
   Download,
   LocateFixed,
+  Pencil,
   Play,
   Search,
 } from "lucide-react";
-import { fmt, save, type Lesson } from "./api";
+import { fmt, save, type Lesson, type Segment } from "./api";
 import { Simplify } from "./Simplify";
 import {
   filters,
@@ -25,32 +29,107 @@ import {
   searchPattern,
   type Filter,
   type Passage,
+  type Span,
 } from "./passages";
 import "./transcript.css";
 
+export type Correction = { index: number; text: string };
 type Props = {
   lesson: Lesson;
+  correct?: (items: Correction[]) => Promise<void>;
   settings: () => void;
   pulse: () => void;
   time: number;
   jump: (time: number) => void;
 };
+// Search hits and keywords can overlap the unsure words, so cut at every edge of both.
 function marked(row: Passage, match: RegExp | null) {
   const pattern = match || highlightPattern(row.keywords);
-  if (!pattern) return row.text;
-  return row.text
-    .split(new RegExp("(" + pattern.source + ")", pattern.flags))
-    .map((part, i) =>
-      i % 2 ? (
-        match ? (
-          <mark key={i}>{part}</mark>
-        ) : (
-          <strong key={i}>{part}</strong>
-        )
-      ) : (
-        part
-      ),
-    );
+  const hits: Span[] = pattern
+    ? Array.from(
+        row.text.matchAll(new RegExp(pattern.source, pattern.flags + "g")),
+        (m) => [m.index, m.index + m[0].length],
+      )
+    : [];
+  const cuts = [
+    ...new Set([0, row.text.length, ...hits.flat(), ...row.unsure.flat()]),
+  ].sort((a, b) => a - b);
+  return cuts.slice(1).map((to, i) => {
+    const from = cuts[i];
+    const inside = ([a, b]: Span) => a <= from && to <= b;
+    let part: ReactNode = row.text.slice(from, to);
+    if (row.unsure.some(inside))
+      part = (
+        <span className="unsure" title="We may have heard this wrong">
+          {part}
+        </span>
+      );
+    if (hits.some(inside))
+      part = match ? <mark>{part}</mark> : <strong>{part}</strong>;
+    return <Fragment key={from}>{part}</Fragment>;
+  });
+}
+function Editor({
+  row,
+  segments,
+  actions,
+  close,
+}: {
+  row: Passage;
+  segments: Segment[];
+  actions: RefObject<Pick<Props, "correct">>;
+  close: () => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, fail] = useState("");
+  return (
+    <form
+      className="correction"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") close();
+      }}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const fields = e.currentTarget.querySelectorAll("textarea");
+        const items = Array.from(fields).flatMap((field, i) =>
+          field.value === field.defaultValue
+            ? []
+            : [{ index: row.ids[i], text: field.value }],
+        );
+        if (!items.length) return close();
+        setSaving(true);
+        fail("");
+        try {
+          await actions.current.correct!(items);
+          close();
+        } catch (x) {
+          fail(x instanceof Error ? x.message : "Try again.");
+          setSaving(false);
+        }
+      }}
+    >
+      {row.ids.map((i, n) => (
+        <textarea
+          key={i}
+          aria-label={"Words from " + fmt(segments[i].t)}
+          defaultValue={segments[i].text.trim()}
+          maxLength={2000}
+          rows={2}
+          required
+          autoFocus={n === 0}
+        />
+      ))}
+      {error && <p role="alert">{error}</p>}
+      <div className="wrap">
+        <button className="primary" disabled={saving}>
+          {saving ? "Saving…" : "Save words"}
+        </button>
+        <button type="button" disabled={saving} onClick={close}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
 }
 // Keep passage rendering independent of the player's frequent time updates.
 const PassageRow = memo(function PassageRow({
@@ -60,13 +139,21 @@ const PassageRow = memo(function PassageRow({
   last,
   details,
   actions,
+  segments,
+  editable,
+  editing,
+  edit,
 }: {
   row: Passage;
   now: boolean;
   match: RegExp | null;
   last: boolean;
   details: boolean;
-  actions: RefObject<Pick<Props, "jump">>;
+  actions: RefObject<Pick<Props, "jump" | "correct">>;
+  segments: Segment[];
+  editable: boolean;
+  editing: boolean;
+  edit: (row?: number) => void;
 }) {
   return (
     <article
@@ -82,9 +169,28 @@ const PassageRow = memo(function PassageRow({
         {fmt(row.t)}
       </button>
       <div className="words">
-        <div className="spoken">{marked(row, match)}</div>
+        {editing ? (
+          <Editor
+            row={row}
+            segments={segments}
+            actions={actions}
+            close={() => edit()}
+          />
+        ) : (
+          <div className="spoken">{marked(row, match)}</div>
+        )}
         {details && <small>{timing(row, last)}</small>}
       </div>
+      {editable && !editing && (
+        <button
+          className="correct"
+          title="Correct these words"
+          aria-label={"Correct the words from " + fmt(row.t)}
+          onClick={() => edit(row.ids[0])}
+        >
+          <Pencil />
+        </button>
+      )}
     </article>
   );
 });
@@ -99,7 +205,14 @@ function timing(row: Passage, last: boolean) {
       : "No pause before " + after)
   );
 }
-export function Transcript({ lesson, time, jump, settings, pulse }: Props) {
+export function Transcript({
+  lesson,
+  time,
+  jump,
+  correct,
+  settings,
+  pulse,
+}: Props) {
   const {
     report,
     profile: { title },
@@ -111,11 +224,17 @@ export function Transcript({ lesson, time, jump, settings, pulse }: Props) {
   const [group, filter] = useState<Filter>("All");
   const [following, follow] = useState(true);
   const [details, show] = useState(false);
+  const [editing, setEditing] = useState<number>();
   const list = useRef<HTMLDivElement>(null);
-  const actions = useRef({ jump });
+  const actions = useRef({ jump, correct });
   useLayoutEffect(() => {
-    actions.current = { jump };
-  }, [jump]);
+    actions.current = { jump, correct };
+  }, [jump, correct]);
+  const edit = useCallback((row?: number) => {
+    // Scrolling with the video would carry the open editor away.
+    if (row !== undefined) follow(false);
+    setEditing(row);
+  }, []);
   const rows = useMemo(() => passages(report), [report]);
   const match = useMemo(() => searchPattern(query), [query]);
   const matched = useMemo(
@@ -308,6 +427,10 @@ export function Transcript({ lesson, time, jump, settings, pulse }: Props) {
             last={row === rows.at(-1)}
             details={details}
             actions={actions}
+            segments={report.segments}
+            editable={!!correct}
+            editing={editing === row.ids[0]}
+            edit={edit}
           />
         ))}
         {!visible.length && (
@@ -325,6 +448,8 @@ export function Transcript({ lesson, time, jump, settings, pulse }: Props) {
           ? "Speech checked automatically. "
           : "Automatic transcript. "}
         Select a time to listen.
+        {rows.some((r) => r.unsure.length > 0) &&
+          " Dotted words may be wrong."}
       </div>
     </div>
   );

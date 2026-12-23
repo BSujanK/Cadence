@@ -281,6 +281,50 @@ def test_another_recording_can_replace_one_that_cannot_be_analyzed(
     assert listed(client, uid)["state"] == "queued"
 
 
+def correct(c, uid, rev, *items):
+    return c.patch(
+        f"/api/lesson/{uid}/transcript",
+        json={"rev": rev, "items": [{"index": i, "text": t} for i, t in items]},
+    )
+
+
+def test_corrected_words_replace_the_heard_ones_and_refresh_the_notes(client, admin):  # noqa: F811
+    uid = insert(client)
+    before = client.get("/api/lesson/" + uid).json()
+    words = len(before["report"]["segments"][0]["text"].split())
+    admin.execute(
+        "insert into explanations(lesson_id,tenant_id,position,body) select id,tenant_id,0,'{}' from lessons where id=%s",
+        (uid,),
+    )
+    r = correct(client, uid, 1, (0, "  Today we meet the xylophonics\n of water.  "))
+    assert r.status_code == 200
+    after = r.json()
+    line = after["report"]["segments"][0]
+    assert line["text"] == "Today we meet the xylophonics of water."
+    assert line["edited"] is True and line["verify"] is False
+    assert line["words"] == before["report"]["segments"][0]["words"]
+    assert after["rev"] == 2
+    assert after["report"]["wordCount"] == before["report"]["wordCount"] - words + 7
+    left = admin.execute("select 1 from explanations where lesson_id=%s", (uid,))
+    assert left.fetchone() is None
+
+
+@pytest.mark.parametrize(
+    "rev,item,status",
+    [
+        (7, (0, "Newer words."), 409),
+        (1, (9999, "No such line."), 422),
+        (1, (0, "   "), 422),
+        (1, (-1, "No."), 422),
+    ],
+)
+def test_a_correction_that_cannot_apply_changes_nothing(client, rev, item, status):  # noqa: F811
+    uid = insert(client)
+    before = client.get("/api/lesson/" + uid).json()
+    assert correct(client, uid, rev, item).status_code == status
+    assert client.get("/api/lesson/" + uid).json() == before
+
+
 def test_lesson_flow_migration_goes_down_and_up(database):
     admin = database.env["CADENCE_ADMIN_URL"]
     name = create(admin)

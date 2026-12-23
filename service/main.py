@@ -270,6 +270,16 @@ class Settings(Base):
     profile: Profile
 
 
+class Correction(Base):
+    index: int = Field(ge=0)
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class Corrections(Base):
+    rev: int
+    items: list[Correction] = Field(min_length=1, max_length=20)
+
+
 class Vote(Base):
     item: str = Field(max_length=150)
     value: Literal[-1, 0, 1]
@@ -994,6 +1004,33 @@ def edit(uid: str, b: Settings, owner=_AUTH):
             (Jsonb(p), Jsonb(enriched), uid),
         )
         c.execute("delete from votes where lesson_id=%s", (uid,))
+        c.execute("delete from explanations where lesson_id=%s", (uid,))
+    return detail(uid, owner)
+
+
+@app.patch("/api/lesson/{uid}/transcript")
+def correct_transcript(uid: str, b: Corrections, owner=_AUTH):
+    original = detail(uid, owner)
+    report = original["report"]
+    for item in b.items:
+        if item.index >= len(report["segments"]):
+            fail(422, "That line is not in this transcript.")
+        text = " ".join(item.text.split())
+        if not text:
+            fail(422, "A line can’t be left empty.")
+        line = report["segments"][item.index]
+        if text != line["text"].strip():
+            # The teacher has read it, so it is no longer in doubt.
+            line.update(text=text, edited=True, verify=False)
+    enriched = enrich(report, original["profile"])
+    with db(True, owner["tenant"]) as c:
+        if lesson(c, uid, owner)["rev"] != b.rev:
+            fail(409, "Another edit was saved. Refresh and retry.")
+        c.execute(
+            "update lessons set rev=rev+1,report=%s where id=%s",
+            (Jsonb(enriched), uid),
+        )
+        # Passages are built from the text, so saved suggestions no longer line up.
         c.execute("delete from explanations where lesson_id=%s", (uid,))
     return detail(uid, owner)
 

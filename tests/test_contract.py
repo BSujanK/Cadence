@@ -130,3 +130,13 @@ def test_check_in_first_routes_keep_their_shapes(client):
     matches(setup["profile"], "api.ts", "Profile")
     [entry] = client.get("/api/lessons").json()["items"]
     matches(entry, "api.ts", "Entry")
+
+
+def test_a_transcript_correction_returns_a_lesson(client, ready):
+    r = client.patch(
+        f"/api/lesson/{ready[1]}/transcript",
+        json={"rev": 1, "items": [{"index": 0, "text": "Corrected words."}]},
+    )
+    matches(r.json(), "api.ts", "Lesson")
+    matches(r.json()["report"], "api.ts", "Report")
+    matches(r.json()["report"]["segments"][0], "api.ts", "Segment")
