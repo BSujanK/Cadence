@@ -88,7 +88,7 @@ React, TypeScript, Motion               JSON returned by the learner
 | [service/explain.py](../service/explain.py) and [service/language.py](../service/language.py) | Group speech into passages, run grammar and reference checks locally, build rehearsal wording and count responses by term. |
 | [ui/Simplify.tsx](../ui/Simplify.tsx) | Request more passages while the view is open, filter by concern, jump to the recording and export notes. |
 | [service/text.py](../service/text.py) | Run local ONNX language models for matching notes and classifying feedback. |
-| [ml/train.py](../ml/train.py) and [ml/refit.py](../ml/refit.py) | Train and evaluate sentiment classifiers separately from normal use. Teacher uploads do not retrain the models. |
+| [ml/kaggle/tone/train.py](../ml/kaggle/tone/train.py) and [ml/kaggle/grammar/tagger.py](../ml/kaggle/grammar/tagger.py) | Train the comment tone classifier and the grammar tagger on Kaggle, separately from normal use. Teacher uploads do not retrain the models. |
 | [tests/test_studio.py](../tests/test_studio.py) and [tests/browser.cjs](../tests/browser.cjs) | Check application behavior, model output and the browser workflow. |
 
 ### What the coaching rules look for
@@ -98,7 +98,7 @@ React, TypeScript, Motion               JSON returned by the learner
 - **Language.** Course definitions take precedence over a small built-in subject glossary. Repeated acronyms and word endings suggest additional candidates. A phrase such as “for example” near the first mention counts as a potential explanation. MiniLM looks for a related passage among up to 64 approved notes. A match does not verify conceptual accuracy.
 - **Practice.** The rules look for the fastest substantial passage, short gaps after possible questions and missed answers. Transcript punctuation and silence can be misleading.
 - **Preference.** A category receives a ranking adjustment of 0.5 × (useful votes − unhelpful votes) ÷ (total votes + 6). The adjustment stays below half a point in magnitude. A student's request to revisit a term carries more weight. A teacher can inspect the original passage before acting.
-- **Sentiment.** A trained linear classifier combines frozen MiniLM representations, DistilBERT polarity and language cues. It withholds a label for fewer than three normalized words or confidence below 0.75. The [evaluation](../ml/refit.json) used 1,060 examples. It classified 674 above the display threshold and got 583 of those right. The experiment reused one dataset. Performance on a new school remains unknown.
+- **Sentiment.** A DeBERTa-v3 classifier fine-tuned on DynaSent and synthetic lesson comments reads each written reply. It withholds a label for fewer than three normalized words, for confidence below 0.75 and for Neutral. The [model card](../ml/MODEL_CARD.md) reports its results on test comments that were written by Claude models. Performance on real student replies is unknown.
 
 ### Operational boundaries
 

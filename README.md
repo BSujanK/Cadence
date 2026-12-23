@@ -6,7 +6,18 @@ Use a short explanation to decide what to try in the next lesson. The first scre
 
 On the prepared computer, double-click **Start Cadence.cmd**. The browser opens [the studio](http://127.0.0.1:8764/). To stop a foreground session press Ctrl+C in its terminal. Closing the browser leaves the service running. Starting it twice opens the existing session.
 
-On another Windows x64 computer extract the entire ZIP to a writable, private folder outside sync services. Install Python 3.13 x64 with pip on PATH. Run **Setup.cmd** from that folder, then **Start Cadence.cmd**. Setup requires internet for packages and about 1.75 GB of model files. Reserve several GB for installation plus working space for recordings. Use a current Chrome or Edge browser. Node is only needed to rebuild the UI. Once installed the analysis runs locally on CPU. If setup is interrupted, rerun Setup.cmd. It checks downloaded model digests against models.lock. Setup installs packages with pip `--require-hashes`, so every package in requirements.txt must match its recorded hash. The MediaPipe gesture model comes from a Google URL that is not pinned to a content version, so its digest in models.lock is the only protection. If Google replaces the file, Setup fails until models.lock is deliberately updated.
+On another Windows x64 computer extract the entire ZIP to a writable, private folder outside sync services. Install Python 3.13 x64 with pip on PATH. Run **Setup.cmd** from that folder, then **Start Cadence.cmd**. Before you run Setup, copy Cadence's own tone and grammar models into the folder (see [Models and licences](#models-and-licences)). Setup requires internet for packages and about 1.45 GB of model files. Reserve several GB for installation plus working space for recordings. Use a current Chrome or Edge browser. Node is only needed to rebuild the UI. Once installed the analysis runs locally on CPU. If setup is interrupted, rerun Setup.cmd. It checks downloaded model digests against models.lock. Setup installs packages with pip `--require-hashes`, so every package in requirements.txt must match its recorded hash. The MediaPipe gesture model comes from a Google URL that is not pinned to a content version, so its digest in models.lock is the only protection. If Google replaces the file, Setup fails until models.lock is deliberately updated.
+
+## Models and licences
+
+Setup downloads the speech, statement-comparison, sentence-embedding and gesture models. The comment tone classifier and the grammar tagger were trained for Cadence and are not published anywhere, so copy their files into these folders by hand:
+
+| Folder | Files | Base model and training data |
+|---|---|---|
+| `weights/tone` | `config.json`, `tokenizer.json`, `model_quantized.onnx` | deberta-v3-base (MIT); DynaSent round 2 (CC BY 4.0) and synthetic comments written by Gemma 4 |
+| `weights/tagger` | `config.json`, `tokenizer.json`, `tagger_quantized.onnx` | electra-base-discriminator (Apache 2.0); AMI Meeting Corpus transcripts (CC BY 4.0, the AMI Consortium) |
+
+models.lock holds the SHA-256 of every file. Setup and Start Cadence stop if one is missing or differs. Results and limits are in [the model card](ml/MODEL_CARD.md), and the licence of every source is quoted in [the source notes](notes/SOURCES.md). The tone estimate comes from text a student wrote. It is separate from the feeling the student reports and from quiz outcomes.
 
 ## Studio controls
 
@@ -90,7 +101,7 @@ node tests/pulse.cjs
 node tests/transcript.cjs
 ~~~
 
-The [feature guide](notes/WALKTHROUGH.md) describes the current build. The original research PDF predates automatic second listens and the explanation tools. Read [the research brief](Cadence-research.pdf), [source notes](notes/SOURCES.md) and [design decisions](notes/DECISIONS.md). The comment tone head, its evidence and its limits are described in [the model card](ml/MODEL_CARD.md). Measurements of the speech, grammar and NLI models and the trials to improve them are in [the model work note](notes/MODEL-WORK-2026-12-16.md). Read it before citing ml/metrics.json, which describes a rejected candidate, or ml/refit.json. Training scripts write fitted files, so use a disposable copy for reproduction. Use python -m ml.train then python -m ml.refit. Run python package_release.py after rebuilding to create a checked ZIP. Never package the state or work folders.
+The [feature guide](notes/WALKTHROUGH.md) describes the current build. The original research PDF predates automatic second listens, the explanation tools and the current tone and grammar models. Read [the research brief](Cadence-research.pdf), [source notes](notes/SOURCES.md) and [design decisions](notes/DECISIONS.md). The comment tone classifier and the grammar tagger, their evidence and their limits are described in [the model card](ml/MODEL_CARD.md). Measurements of the speech and NLI models and the trials to improve them are in [the model work note](notes/MODEL-WORK-2026-12-16.md); its grammar section describes the earlier tagger. Run python package_release.py after rebuilding to create a checked ZIP. The ZIP holds no model files. Never package the state or work folders.
 
 ## Release boundary
 
