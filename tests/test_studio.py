@@ -484,3 +484,16 @@ def test_delete_during_a_worker_write_does_not_deadlock(client, admin, clean):
         ]
         == "cancelled"
     )
+
+
+def test_upload_queue_is_capped_across_tenants(client, admin):
+    other = register(client)
+    for i in range(8):
+        admin.execute(
+            "with l as (insert into lessons(id,tenant_id,owner_id,request,state,stage,profile) values(gen_random_uuid(),%s,%s,%s,'running','Analyzing','{}') returning id,tenant_id)"
+            " insert into jobs(tenant_id,lesson_id,kind,state,attempt,worker,lease_until) select tenant_id,id,'analyze','running',1,'w',now()+interval '1 hour' from l",
+            (other["tenant"], other["id"], f"busy-{i}"),
+        )
+    register(client)
+    r = upload(client, b"not a media file", "other-tenant-upload")
+    assert r.status_code == 429 and r.json()["detail"].startswith("Several lessons")

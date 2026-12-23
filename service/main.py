@@ -396,11 +396,11 @@ def serialize(c, owner):
 
 
 def check_queue(c, owner):
-    r = c.execute(
-        "select count(*) total,count(*) filter (where owner_id=%s) mine from lessons where state in ('queued','running')",
+    mine = c.execute(
+        "select count(*) n from lessons where owner_id=%s and state in ('queued','running')",
         (owner["id"],),
-    ).fetchone()
-    total, mine = r["total"], r["mine"]
+    ).fetchone()["n"]
+    total = c.execute("select cadence_load() n").fetchone()["n"]
     if mine >= 3:
         fail(
             429,
