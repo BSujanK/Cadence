@@ -166,12 +166,18 @@ class S3:
             Bucket=self.bucket, Key=key, ContentType=mime
         )["UploadId"]
         count = -(-size // part_size)
+        # Signing each part's length makes the bucket refuse a PUT of any other size.
         return upload, [
             (
                 n,
                 self.link(
                     "upload_part",
-                    {"Key": key, "UploadId": upload, "PartNumber": n},
+                    {
+                        "Key": key,
+                        "UploadId": upload,
+                        "PartNumber": n,
+                        "ContentLength": min(part_size, size - (n - 1) * part_size),
+                    },
                     PART_SECONDS,
                 ),
             )

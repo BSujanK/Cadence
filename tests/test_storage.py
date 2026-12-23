@@ -187,15 +187,33 @@ def test_aborted_upload_is_cleaned_up(studio, admin):
     assert not admin.execute("select 1 from lessons where id=%s", (upload,)).fetchone()
 
 
-def test_s3_backend_round_trips_a_presigned_multipart_upload(monkeypatch):
+@pytest.fixture
+def bucket(monkeypatch):
     env = settings()
     for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
         monkeypatch.setenv(name, env[name])
-    store = storage.S3(
+    return storage.S3(
         env.get("CADENCE_S3_BUCKET", "cadence"),
         env["CADENCE_S3_ENDPOINT"],
         env.get("CADENCE_S3_REGION", "us-east-1"),
     )
+
+
+def test_s3_part_urls_refuse_more_bytes_than_declared(bucket):
+    key = "test-" + secrets.token_hex(4) + "/upload"
+    upload, [(_, url)] = bucket.start(key, 100, 5 * 1024**2, "video/mp4")
+    try:
+        r = httpx.put(url, content=VIDEO + secrets.token_bytes(1024**2), timeout=60)
+        assert r.status_code == 403
+        assert (
+            httpx.put(url, content=VIDEO * 2 + bytes(20), timeout=60).status_code == 200
+        )
+    finally:
+        bucket.abort(key, upload)
+
+
+def test_s3_backend_round_trips_a_presigned_multipart_upload(bucket):
+    store = bucket
     prefix = "test-" + secrets.token_hex(4) + "/"
     key = prefix + "upload"
     # S3 parts other than the last must be at least 5 MiB.

@@ -45,7 +45,13 @@ services:
         condition: service_healthy
     environment:
       MC_HOST_local: http://${AWS_ACCESS_KEY_ID}:${AWS_SECRET_ACCESS_KEY}@minio:9000
-    command: mb --ignore-existing local/${CADENCE_S3_BUCKET:-cadence}
+    # MinIO ignores the S3 AbortIncompleteMultipartUpload lifecycle rule; its own setting
+    # aborts unfinished multipart uploads after a day. On AWS, add that rule to the bucket.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        mc mb --ignore-existing local/${CADENCE_S3_BUCKET:-cadence} &&
+        mc admin config set local api stale_uploads_expiry=24h stale_uploads_cleanup_interval=6h
     restart: "no"
 
 volumes:
