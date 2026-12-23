@@ -35,12 +35,13 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    TypeAdapter,
     ValidationError,
     model_validator,
 )
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import data, explain, live, queue
+from . import data, explain, live, queue, storage
 from .coach import LEXICON, enrich, plan
 from .data import db, now
 from .text import ROOT, sentiment
@@ -52,6 +53,7 @@ attempts = deque()
 failures = {}
 guard = threading.Lock()
 CAP = 2 * 1024**3
+PART = 8 * 1024**2
 NO_SPACE = "Free up space for the video plus another 4 GB on this computer."
 FAILS_PER_NAME = 10
 FAILS_TOTAL = 100
@@ -267,6 +269,19 @@ class Vote(Base):
     value: Literal[-1, 0, 1]
 
 
+class NewUpload(Base):
+    bytes: int = Field(ge=12, le=CAP)
+    type: Literal["video/mp4", "video/quicktime", "video/webm", "video/x-matroska"]
+
+
+class Part(Base):
+    n: int = Field(ge=1, le=10000)
+    etag: str = Field(min_length=1, max_length=80)
+
+
+PARTS = TypeAdapter(Annotated[list[Part], Field(min_length=1, max_length=10000)])
+
+
 def session(request: Request):
     with db() as c:
         return c.execute(
@@ -293,6 +308,18 @@ def lesson(c, uid, owner):
     if not r:
         fail(404, "Lesson unavailable.")
     return r
+
+
+def pending(c, upload, owner):
+    if not data.is_id(upload):
+        fail(404, "Upload unavailable.")
+    r = c.execute(
+        "select media from lessons where id=%s and owner_id=%s and state='uploading'",
+        (upload, owner["id"]),
+    ).fetchone()
+    if not r:
+        fail(404, "Upload unavailable.")
+    return r["media"]
 
 
 @app.get("/api/session")
@@ -465,6 +492,104 @@ def earlier(c, owner, key):
         (owner["id"], key),
     ).fetchone()
     return r and {"id": r["id"]}
+
+
+@app.post("/api/uploads")
+def start_upload(b: NewUpload, owner=_AUTH):
+    tenant = owner["tenant"]
+    with db(tenant=tenant) as c:
+        check_queue(c, owner)
+    uid = uuid.uuid4()
+    raw = f"{tenant}/{uid}/upload"
+    upload, parts = data.store.start(raw, b.bytes, PART, b.type)
+    with db(True, tenant) as c:
+        c.execute(
+            "insert into lessons(id,tenant_id,owner_id,state,stage,media) values(%s,%s,%s,'uploading','Uploading',%s)",
+            (
+                uid,
+                tenant,
+                owner["id"],
+                Jsonb({"upload": raw, "multipart": upload, "bytes": b.bytes}),
+            ),
+        )
+    return {
+        "upload": str(uid),
+        "parts": [{"n": n, "url": url} for n, url in parts],
+        "part_size": PART,
+    }
+
+
+@app.post("/api/uploads/{upload}/complete", status_code=202)
+def complete_upload(
+    upload: str,
+    profile: str = Form(),
+    consent: Literal["yes"] = Form(),
+    etags: str = Form(),
+    key: str = Header(alias="Idempotency-Key", pattern="^[a-z0-9-]{12,64}$"),
+    owner=_AUTH,
+):
+    try:
+        p = Profile.model_validate_json(profile)
+    except ValidationError:
+        fail(422, "Check your course name, glossary and quiz choices.")
+    try:
+        parts = sorted((x.n, x.etag) for x in PARTS.validate_json(etags))
+    except ValidationError:
+        parts = []
+    if not parts or len({n for n, _ in parts}) != len(parts):
+        fail(
+            422,
+            "Check that you’ve filled in each required field and selected a supported file.",
+        )
+    tenant = owner["tenant"]
+    with db(tenant=tenant) as c:
+        r = earlier(c, owner, key)
+        if r:
+            return r
+        media = pending(c, upload, owner)
+    raw = media["upload"]
+    try:
+        data.store.finish(raw, media["multipart"], parts)
+    except storage.Rejected:
+        fail(400, "The upload did not finish. Try again.")
+    size = data.store.size(raw) or 0
+    if size < 12 or size > CAP or not video_header(data.store.read(raw, 12)):
+        with db(True, tenant) as c:
+            c.execute(
+                "update lessons set state='deleting' where id=%s and state='uploading'",
+                (upload,),
+            )
+        if size < 12:
+            fail(400, "This file is empty.")
+        if size > CAP:
+            fail(413, "Use a file up to 2 GB.")
+        fail(415, "Use MP4, MOV or WebM.")
+    with db(True, tenant) as c:
+        serialize(c, owner)
+        r = earlier(c, owner, key)
+        if r:
+            return r
+        check_queue(c, owner)
+        if not c.execute(
+            "update lessons set state='queued',stage='Queued',request=%s,profile=%s,created=now(),media=(media-'multipart')||%s where id=%s and owner_id=%s and state='uploading'",
+            (key, Jsonb(p.model_dump()), Jsonb({"bytes": size}), upload, owner["id"]),
+        ).rowcount:
+            fail(404, "Upload unavailable.")
+        queue.enqueue(c, tenant, upload)
+    return {"id": upload}
+
+
+@app.delete("/api/uploads/{upload}")
+def abort_upload(upload: str, owner=_AUTH):
+    with db(tenant=owner["tenant"]) as c:
+        media = pending(c, upload, owner)
+    data.store.abort(media["upload"], media["multipart"])
+    with db(True, owner["tenant"]) as c:
+        c.execute(
+            "update lessons set state='deleting' where id=%s and state='uploading'",
+            (upload,),
+        )
+    return {"queued": True}
 
 
 @app.get("/api/lessons")
