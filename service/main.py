@@ -16,6 +16,7 @@ from functools import lru_cache
 from typing import Annotated, Literal
 
 import markdown
+import psycopg
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import (
@@ -105,15 +106,15 @@ def release(name, stamp):
         failures[name].remove(stamp)
 
 
-def throttle(name, stamp, count=True):
+def throttle(name, stamp):
+    """Count an attempt as failed until the caller releases it on success."""
     with guard:
         if (
             recent(attempts) >= FAILS_TOTAL
             or recent(failures.get(name, deque())) >= FAILS_PER_NAME
         ):
             fail(429, "Wait a minute before trying again.")
-        if count:
-            reserve(name, stamp)
+        reserve(name, stamp)
 
 
 def recovery_code():
@@ -182,6 +183,10 @@ app.add_middleware(
 async def invalid(req, exc):
     if any(e["loc"] == ("body", "password") for e in exc.errors()):
         return JSONResponse({"detail": "Use a password of 12 to 128 characters."}, 422)
+    if any(e["loc"] == ("body", "temporary") for e in exc.errors()):
+        return JSONResponse(
+            {"detail": "Use a temporary password of 12 to 128 characters."}, 422
+        )
     if any(e["loc"] == ("body", "retention_days") for e in exc.errors()):
         return JSONResponse({"detail": "Choose between 30 and 730 days."}, 422)
     return JSONResponse(
@@ -269,8 +274,17 @@ class NewMember(BaseModel):
     password: str = Field(min_length=12, max_length=128)
 
 
-class Retention(Base):
+class Retention(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     retention_days: int = Field(ge=30, le=730, strict=True)
+    # Needed only to shorten it, since that deletes lessons.
+    password: str | None = Field(None, min_length=1, max_length=128)
+
+
+class MemberReset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=1, max_length=128)
+    temporary: str = Field(min_length=12, max_length=128)
 
 
 class Confirm(BaseModel):
@@ -427,7 +441,8 @@ def me(request: Request):
 def login(body: Login, request: Request):
     name = body.name.lower()
     stamp = now()
-    throttle(name, stamp, not body.create)
+    # A taken name at sign-up counts as a failure too, so names cannot be probed freely.
+    throttle(name, stamp)
     extra = {"role": "admin", "change": False}
     if body.create:
         hashed = ph.hash(body.password)
@@ -443,6 +458,8 @@ def login(body: Login, request: Request):
                 (owner, tenant, name, body.name, hashed, recovery),
             ).rowcount:
                 fail(409, "That username is taken. Try another one.")
+        release(name, stamp)
+        verified = hashed
     else:
         with db() as c:
             r = c.execute(
@@ -453,17 +470,30 @@ def login(body: Login, request: Request):
                 ph.hash(body.password)
                 fail(401, "Check your username and password.")
             ph.verify(r["secret"], body.password)
-            person = r
+            person, verified = r, r["secret"]
             release(name, stamp)
             extra = {"role": r["role"], "change": r["must_change"]}
         except VerificationError:
             fail(401, "Check your username and password.")
-    return begin(request, person, {"name": body.name, **extra})
+    return begin(
+        request,
+        person,
+        verified,
+        {"name": body.name, **extra},
+        "Check your username and password.",
+    )
 
 
-def begin(request, person, body):
+def begin(request, person, verified, body, wrong):
     secret = secrets.token_urlsafe(32)
     with db(True, person["tenant"]) as c:
+        # The share lock orders this against a password change: either the change commits
+        # first and the hash no longer matches, or it waits and then deletes this session.
+        if not c.execute(
+            "select 1 from users where id=%s and secret=%s and state='active' for share",
+            (person["id"], verified),
+        ).fetchone():
+            fail(401, wrong)
         c.execute(
             "insert into sessions(digest,user_id,tenant_id,expires) values(%s,%s,%s,now()+interval '12 hours')",
             (digest(secret), person["id"], person["tenant"]),
@@ -504,7 +534,9 @@ def recover(body: Recover, request: Request):
     return begin(
         request,
         r,
+        hashed,
         {"name": r["name"], "role": r["role"], "change": False, "recovery": code},
+        WRONG_CODE,
     )
 
 
@@ -685,11 +717,15 @@ def workspace(person=_AUTH):
 
 @app.patch("/api/workspace")
 def set_retention(body: Retention, person=_ADMIN):
+    if body.password is not None:
+        check_password(person, body.password, "Check your password.")
     with db(True, person["tenant"]) as c:
         old = c.execute(
             "select retention_days from tenants where id=%s for update",
             (person["tenant"],),
         ).fetchone()["retention_days"]
+        if body.retention_days < old and body.password is None:
+            fail(403, "Enter your password to keep lessons for less time.")
         c.execute(
             "update tenants set retention_days=%s where id=%s",
             (body.retention_days, person["tenant"]),
@@ -714,6 +750,8 @@ def members(person=_ADMIN, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0
 
 @app.post("/api/members", status_code=201)
 def add_member(body: NewMember, person=_ADMIN):
+    name, stamp = body.name.lower(), now()
+    throttle(name, stamp)
     uid = uuid.uuid4()
     hashed = ph.hash(body.password)
     with db(True, person["tenant"]) as c:
@@ -723,18 +761,42 @@ def add_member(body: NewMember, person=_ADMIN):
         ).rowcount:
             fail(409, "That username is taken. Try another one.")
         record(c, person, "member_created", uid, name=body.name)
+    release(name, stamp)
+    with db(tenant=person["tenant"]) as c:
         return c.execute(MEMBER + " where id=%s", (uid,)).fetchone()
 
 
 @app.delete("/api/members/{uid}")
-def drop_member(uid: str, person=_ADMIN):
+def drop_member(uid: str, body: Confirm, person=_ADMIN):
     if not data.is_id(uid):
         fail(404, "Member unavailable.")
     if uid == str(person["id"]):
         fail(409, "To remove your own account, use Delete account.")
+    check_password(person, body.password, "Check your password.")
     with db(True, person["tenant"]) as c:
         record(c, person, "member_removed", uid, name=remove_member(c, uid))
     return {"queued": True}
+
+
+@app.post("/api/members/{uid}/password")
+def reset_member(uid: str, body: MemberReset, person=_ADMIN):
+    if not data.is_id(uid):
+        fail(404, "Member unavailable.")
+    if uid == str(person["id"]):
+        fail(409, "To change your own password, use Change password.")
+    check_password(person, body.password, "Check your password.")
+    hashed = ph.hash(body.temporary)
+    with db(True, person["tenant"]) as c:
+        # A sign-in in flight with the old password fails begin()'s hash check.
+        member = c.execute(
+            "update users set secret=%s,must_change=true where id=%s and state='active' and role='teacher' returning name",
+            (hashed, uid),
+        ).fetchone()
+        if not member:
+            fail(404, "Member unavailable.")
+        c.execute("delete from sessions where user_id=%s", (uid,))
+        record(c, person, "member_reset", uid, name=member["name"])
+        return c.execute(MEMBER + " where id=%s", (uid,)).fetchone()
 
 
 @app.get("/api/upload/space")
@@ -875,6 +937,8 @@ def import_notes(file: UploadFile = _NOTES, owner=_AUTH):
         fail(415, notes.UNREADABLE)
     if "error" in found:
         fail(422, found["error"])
+    with db(True, owner["tenant"]) as c:
+        record(c, owner, "notes_imported", kind=suffix)
     return found
 
 
@@ -894,6 +958,7 @@ def plan_checkin(
             "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile) values(%s,%s,%s,%s,'planned','No recording yet',%s)",
             (uid, owner["tenant"], owner["id"], key, Jsonb(p.model_dump())),
         )
+        record(c, owner, "checkin_planned", uid)
     return {"id": str(uid)}
 
 
@@ -903,7 +968,7 @@ def setup(uid: str, owner=_AUTH):
     with db(True, owner["tenant"]) as c:
         r = lesson(c, uid, owner)
         replies = lesson_replies(c, uid)
-        record(c, owner, "lesson_viewed", uid)
+        viewed(c, owner, uid)
     return {"id": uid, "rev": r["rev"], "profile": r["profile"], "replies": replies}
 
 
@@ -1182,8 +1247,17 @@ def get_lesson(uid: str, request: Request):
     owner = auth(request)
     doc = detail(uid, owner)
     with db(True, owner["tenant"]) as c:
-        record(c, owner, "lesson_viewed", uid)
+        viewed(c, owner, uid)
     return doc
+
+
+def viewed(c, owner, uid):
+    """Pages refetch a lesson on every live reply; one entry per person per ten minutes."""
+    if not c.execute(
+        "select 1 from audit where user_id=%s and target=%s and action='lesson_viewed' and at>now()-interval '10 minutes'",
+        (owner["id"], uid),
+    ).fetchone():
+        record(c, owner, "lesson_viewed", uid)
 
 
 def lesson_replies(c, uid):
@@ -1242,6 +1316,7 @@ def dismiss(uid: str, flag: Flag, owner=_AUTH):
             "update lessons set dismissed=array_append(array_remove(dismissed,%s),%s) where id=%s",
             (flag, flag, uid),
         )
+        record(c, owner, "flag_dismissed", uid, flag=flag)
     return {"dismissed": True}
 
 
@@ -1253,6 +1328,7 @@ def restore(uid: str, flag: Flag, owner=_AUTH):
             "update lessons set dismissed=array_remove(dismissed,%s) where id=%s",
             (flag, uid),
         )
+        record(c, owner, "flag_restored", uid, flag=flag)
     return {"dismissed": False}
 
 
@@ -1395,6 +1471,7 @@ def edit(uid: str, b: Settings, owner=_AUTH):
 def correct_transcript(uid: str, b: Corrections, owner=_AUTH):
     original = detail(uid, owner)
     report = original["report"]
+    changed = 0
     for item in b.items:
         if item.index >= len(report["segments"]):
             fail(422, "That line is not in this transcript.")
@@ -1405,6 +1482,7 @@ def correct_transcript(uid: str, b: Corrections, owner=_AUTH):
         if text != line["text"].strip():
             # The teacher has read it, so it is no longer in doubt.
             line.update(text=text, edited=True, verify=False)
+            changed += 1
     enriched = enrich(report, original["profile"])
     with db(True, owner["tenant"]) as c:
         if lesson(c, uid, owner)["rev"] != b.rev:
@@ -1415,6 +1493,7 @@ def correct_transcript(uid: str, b: Corrections, owner=_AUTH):
         )
         # Passages are built from the text, so saved suggestions no longer line up.
         c.execute("delete from explanations where lesson_id=%s", (uid,))
+        record(c, owner, "transcript_edited", uid, lines=changed)
     return detail(uid, owner)
 
 
@@ -1523,19 +1602,36 @@ def open_room(uid: str, request: Request, body: StartRoom, owner=_AUTH):
     return status
 
 
+def room_ended(room):
+    """Rooms also end on sign-out, deletion, expiry or a lost session, off any request."""
+    try:
+        with db(True, room.tenant) as c:
+            who = c.execute(
+                "select name from users where id=%s", (room.owner,)
+            ).fetchone()
+            person = {
+                "id": room.owner,
+                "tenant": room.tenant,
+                "name": who and who["name"],
+            }
+            record(c, person, "checkin_stopped", room.uid)
+    except psycopg.Error:
+        logger.exception("checkin_audit_failed")
+
+
+live.ended = room_ended
+
+
 @app.delete("/api/lesson/{uid}/live")
 def close_room(uid: str, owner=_AUTH):
     with db(tenant=owner["tenant"]) as c:
         lesson(c, uid, owner)
-    if checking_in(uid):
-        live.close(uid=uid)
-        with db(True, owner["tenant"]) as c:
-            record(c, owner, "checkin_stopped", uid)
+    live.close(uid=uid)
     return {"active": False}
 
 
 class Export(Base):
-    kind: Literal["report", "script", "captions"]
+    kind: Literal["report", "script", "captions", "notes"]
 
 
 @app.post("/api/lesson/{uid}/export")

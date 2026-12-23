@@ -39,6 +39,7 @@ type Props = {
   correct?: (items: Correction[]) => Promise<void>;
   settings: () => void;
   pulse: () => void;
+  exported: () => void;
   time: number;
   jump: (time: number) => void;
 };
@@ -212,6 +213,7 @@ export function Transcript({
   correct,
   settings,
   pulse,
+  exported,
 }: Props) {
   const {
     report,
@@ -297,6 +299,7 @@ export function Transcript({
         back={() => mode(false)}
         settings={settings}
         pulse={pulse}
+        exported={exported}
       />
     );
   if (!rows.length)

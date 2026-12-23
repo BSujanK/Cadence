@@ -165,7 +165,7 @@ type Member = {
 export function Members({ me, run }: { me: string; run: Run }) {
   const [items, setItems] = useState<Member[]>([]),
     [more, setMore] = useState(false),
-    [doomed, ask] = useState("");
+    [pick, choose] = useState<{ id: string; kind: "remove" | "reset" }>();
   async function load(offset = 0) {
     const batch = await api<{ items: Member[]; more: boolean }>(
       "members?offset=" + offset,
@@ -196,26 +196,103 @@ export function Members({ me, run }: { me: string; run: Run }) {
                     : "Teacher"}
               </small>
             </span>
-            {m.name !== me &&
-              (doomed === m.id ? (
+            {m.name !== me && pick?.id !== m.id && (
+              <div className="wrap">
+                {m.role === "teacher" && (
+                  <button
+                    className="lineBtn"
+                    onClick={() => choose({ id: m.id, kind: "reset" })}
+                  >
+                    <KeyRound />
+                    Reset password
+                  </button>
+                )}
                 <button
-                  className="danger lineBtn"
-                  onClick={() =>
-                    run(async () => {
-                      await api("members/" + m.id, "DELETE");
-                      ask("");
-                      await load();
-                    })
-                  }
+                  className="lineBtn"
+                  onClick={() => choose({ id: m.id, kind: "remove" })}
                 >
-                  Delete {m.name} and their lessons
-                </button>
-              ) : (
-                <button className="lineBtn" onClick={() => ask(m.id)}>
                   <UserMinus />
                   Remove
                 </button>
-              ))}
+              </div>
+            )}
+            {pick?.id === m.id && (
+              <form
+                className="memberAction"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const f = new FormData(e.currentTarget);
+                  const password = String(f.get("password"));
+                  run(async () => {
+                    if (pick.kind === "remove")
+                      await api("members/" + m.id, "DELETE", { password });
+                    else
+                      await api("members/" + m.id + "/password", "POST", {
+                        password,
+                        temporary: String(f.get("temporary")),
+                      });
+                    choose(undefined);
+                    await load();
+                  });
+                }}
+              >
+                {pick.kind === "remove" ? (
+                  <p>
+                    We delete {m.name}’s account and every lesson they added,
+                    and sign them out now. You can’t undo this.
+                  </p>
+                ) : (
+                  <>
+                    <p>
+                      We sign {m.name} out everywhere. They choose their own
+                      password the next time they sign in. Their lessons stay.
+                    </p>
+                    <label>
+                      New temporary password
+                      <input
+                        name="temporary"
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="12 characters or more"
+                        minLength={12}
+                        maxLength={128}
+                        required
+                      />
+                    </label>
+                  </>
+                )}
+                <label>
+                  Your password
+                  <input
+                    type="password"
+                    name="password"
+                    autoComplete="current-password"
+                    maxLength={128}
+                    required
+                  />
+                </label>
+                <div className="wrap">
+                  {pick.kind === "remove" ? (
+                    <button className="danger lineBtn">
+                      <Trash2 />
+                      Delete {m.name} and their lessons
+                    </button>
+                  ) : (
+                    <button className="primary">
+                      <KeyRound />
+                      Set temporary password
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="text"
+                    onClick={() => choose(undefined)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
           </li>
         ))}
       </ul>
@@ -339,23 +416,28 @@ export function WorkspaceSettings({
   run: Run;
   saved: (days: number) => void;
 }) {
-  const [w, set] = useState<Workspace>();
+  const [w, set] = useState<Workspace>(),
+    [days, choose] = useState(0);
   useEffect(() => {
     run(async () => set(await api<Workspace>("workspace")));
   }, []);
   if (!w) return null;
+  const shorter = days > 0 && days < w.retention_days;
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        const days = Number(new FormData(e.currentTarget).get("days"));
+        const f = new FormData(e.currentTarget);
+        const chosen = Number(f.get("days"));
         run(async () => {
           set(
             await api<Workspace>("workspace", "PATCH", {
-              retention_days: days,
+              retention_days: chosen,
+              ...(shorter && { password: String(f.get("password")) }),
             }),
           );
-          saved(days);
+          choose(0);
+          saved(chosen);
         });
       }}
     >
@@ -371,6 +453,7 @@ export function WorkspaceSettings({
             max={730}
             step={1}
             defaultValue={w.retention_days}
+            onChange={(e) => choose(Number(e.target.value))}
             required
           />
           days
@@ -382,6 +465,21 @@ export function WorkspaceSettings({
           away.
         </small>
       </label>
+      {shorter && (
+        <label>
+          Your password
+          <input
+            type="password"
+            name="password"
+            autoComplete="current-password"
+            maxLength={128}
+            required
+          />
+          <small>
+            A shorter period deletes lessons, so we ask for your password.
+          </small>
+        </label>
+      )}
       <p>
         We delete the original upload {w.raw_retention_hours} hours after the
         analysis finishes. The playback copy stays until the lesson is deleted.
@@ -405,11 +503,13 @@ const describedByName = {
   member_created: true,
   member_removed: true,
   account_deleted: true,
+  member_reset: true,
 };
 const exports: Record<string, string> = {
   report: "teaching report",
   script: "rehearsal script",
   captions: "caption file",
+  notes: "set of simpler explanations",
 };
 function describe(e: AuditEntry) {
   const d = e.detail;
@@ -446,6 +546,22 @@ function describe(e: AuditEntry) {
       return "Started a class check-in";
     case "checkin_stopped":
       return "Ended a class check-in";
+    case "member_reset":
+      return "Gave " + d.name + " a temporary password";
+    case "checkin_planned":
+      return "Planned a check-in before recording";
+    case "transcript_edited":
+      return (
+        "Corrected " +
+        d.lines +
+        (d.lines === 1 ? " transcript line" : " transcript lines")
+      );
+    case "flag_dismissed":
+      return "Dismissed a possible mistake";
+    case "flag_restored":
+      return "Brought back a dismissed possible mistake";
+    case "notes_imported":
+      return "Imported lesson notes from a " + d.kind + " file";
     default:
       return e.action;
   }

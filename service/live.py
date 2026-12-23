@@ -112,6 +112,8 @@ class Room:
 
 
 current: Room | None = None
+# Called with each room that ends after it started, however it ends; the service audits it.
+ended = None
 
 
 def stop(room):
@@ -119,6 +121,8 @@ def stop(room):
     if room and current is room:
         current = None
         room.server.should_exit = True
+        if ended and room.server.started:
+            ended(room)
 
 
 def close(*, login=None, uid=None):

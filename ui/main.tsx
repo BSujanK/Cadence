@@ -480,7 +480,7 @@ function App() {
       open("Recovery code");
     } else await arrive(items);
   }
-  function exported(kind: "report" | "script" | "captions") {
+  function exported(kind: "report" | "script" | "captions" | "notes") {
     if (!demo)
       api("lesson/" + d.id + "/export", "POST", { kind }).catch((e) =>
         error(e.message),
@@ -1413,6 +1413,7 @@ function App() {
                     switchTab("Class pulse");
                     preferReplies(true);
                   }}
+                  exported={() => exported("notes")}
                 />
               ) : (
                 <SwarmPanel
