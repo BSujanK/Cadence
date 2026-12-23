@@ -108,7 +108,7 @@ export function SwarmPanel({
   children,
   initialReplies = false,
 }: Props) {
-  const [human, setHuman] = useState(initialReplies);
+  const [human, setHuman] = useState(initialReplies || (!demo && replies > 0));
   const [mix, change] = useState<Mix>("Mixed");
   const [selected, select] = useState(0);
   const result = useMemo(() => simulate(report, mix), [report, mix]);
@@ -124,7 +124,7 @@ export function SwarmPanel({
           </p>
         </div>
       );
-    const { agents, topics, average, winner, reviewed, terms } = result;
+    const { agents, topics, winner, reviewed, terms } = result;
     const a = agents[selected];
     const impacts = a.breakdown
       .filter((b) => b.points > 0)
@@ -138,19 +138,13 @@ export function SwarmPanel({
       : "We didn’t find anything that would make the parts we checked harder for " +
         a.name +
         " to follow.";
-    const spread = agents.map((s) => s.rating);
     const download = () =>
       save(
         "Cadence simulated class.txt",
         [
-          "SIMULATION ONLY · These students are fictional. No one submitted these ratings.",
+          "REHEARSAL, SIMULATION ONLY · These students are fictional. No one submitted these ratings.",
           title,
-          mix +
-            " experience · " +
-            agents.length +
-            " simulated students · " +
-            average.toFixed(1) +
-            " / 5 clarity",
+          mix + " experience · " + agents.length + " simulated students",
           reviewed + " passages reviewed · " + terms + " terms",
           "",
           "What the simulated class would like to hear again",
@@ -195,7 +189,7 @@ export function SwarmPanel({
         <section className="swarm">
           <div className="between">
             <span className="sim-label">
-              <Orbit /> Simulated class
+              <Orbit /> Rehearsal with a simulated class
             </span>
             <select
               aria-label="Class experience"
@@ -213,23 +207,10 @@ export function SwarmPanel({
               ))}
             </select>
           </div>
-          <div className="scoreline" aria-live="polite">
-            <motion.strong
-              key={mix}
-              initial={{ opacity: 0, y: 3 }}
-              animate={{ opacity: 1, y: 0 }}
-            >
-              {average.toFixed(1)}
-              <small> / 5</small>
-            </motion.strong>
-            <div>
-              <b>Lecture clarity</b>
-              <small>
-                {agents.length} ratings · Range {Math.min(...spread)}–
-                {Math.max(...spread)}
-              </small>
-            </div>
-          </div>
+          <p className="rehearsalNote">
+            Practise your lesson on {agents.length} imagined students. Pick one
+            to see what they might find hard to follow.
+          </p>
           <div
             className="swarmGrid"
             role="group"
@@ -439,7 +420,7 @@ export function SwarmPanel({
           onClick={() => setHuman(false)}
         >
           <Orbit />
-          Simulation
+          Rehearsal
         </button>
         <button
           className={human ? "on" : ""}
