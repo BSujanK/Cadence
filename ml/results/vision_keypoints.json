@@ -1,0 +1,348 @@
+{
+ "smoke": false,
+ "environment": {
+  "gpu": "Tesla T4, 15360 MiB\nTesla T4, 15360 MiB",
+  "cpu": "Intel(R) Xeon(R) CPU @ 2.00GHz",
+  "cores": 4,
+  "onnxruntime": "1.32.0",
+  "mediapipe": "1.4.0"
+ },
+ "data": {
+  "set": "COCO-WholeBody v1.0 val",
+  "images": 1435,
+  "person_crops": 2280,
+  "hands": 3413
+ },
+ "accuracy": {
+  "all": {
+   "pck02": {
+    "rtmw": {
+     "mean": 0.827,
+     "ci95": [
+      0.8174,
+      0.8358
+     ],
+     "hands": 3413,
+     "images": 1435
+    },
+    "mediapipe": {
+     "mean": 0.377,
+     "ci95": [
+      0.3592,
+      0.3951
+     ],
+     "hands": 3413,
+     "images": 1435
+    },
+    "rtmw_minus_mediapipe": {
+     "mean": 0.45,
+     "ci95": [
+      0.4331,
+      0.4669
+     ],
+     "hands": 3413,
+     "images": 1435
+    }
+   },
+   "pck01": {
+    "rtmw": {
+     "mean": 0.6223,
+     "ci95": [
+      0.6122,
+      0.6332
+     ],
+     "hands": 3413,
+     "images": 1435
+    },
+    "mediapipe": {
+     "mean": 0.2726,
+     "ci95": [
+      0.2592,
+      0.2871
+     ],
+     "hands": 3413,
+     "images": 1435
+    },
+    "rtmw_minus_mediapipe": {
+     "mean": 0.3497,
+     "ci95": [
+      0.3382,
+      0.3622
+     ],
+     "hands": 3413,
+     "images": 1435
+    }
+   },
+   "found": {
+    "rtmw": {
+     "mean": 0.9842,
+     "ci95": [
+      0.9793,
+      0.9883
+     ],
+     "hands": 3413,
+     "images": 1435
+    },
+    "mediapipe": {
+     "mean": 0.4398,
+     "ci95": [
+      0.4211,
+      0.459
+     ],
+     "hands": 3413,
+     "images": 1435
+    },
+    "rtmw_minus_mediapipe": {
+     "mean": 0.5444,
+     "ci95": [
+      0.5263,
+      0.5641
+     ],
+     "hands": 3413,
+     "images": 1435
+    }
+   },
+   "nme_both_found": {
+    "hands": 1496,
+    "rtmw_median": 0.0622,
+    "mediapipe_median": 0.0846
+   }
+  },
+  "hand >= 32 px": {
+   "pck02": {
+    "rtmw": {
+     "mean": 0.8475,
+     "ci95": [
+      0.835,
+      0.8605
+     ],
+     "hands": 1798,
+     "images": 913
+    },
+    "mediapipe": {
+     "mean": 0.465,
+     "ci95": [
+      0.4424,
+      0.4868
+     ],
+     "hands": 1798,
+     "images": 913
+    },
+    "rtmw_minus_mediapipe": {
+     "mean": 0.3825,
+     "ci95": [
+      0.3595,
+      0.4035
+     ],
+     "hands": 1798,
+     "images": 913
+    }
+   },
+   "pck01": {
+    "rtmw": {
+     "mean": 0.6783,
+     "ci95": [
+      0.6627,
+      0.693
+     ],
+     "hands": 1798,
+     "images": 913
+    },
+    "mediapipe": {
+     "mean": 0.3526,
+     "ci95": [
+      0.3339,
+      0.3712
+     ],
+     "hands": 1798,
+     "images": 913
+    },
+    "rtmw_minus_mediapipe": {
+     "mean": 0.3257,
+     "ci95": [
+      0.3103,
+      0.3433
+     ],
+     "hands": 1798,
+     "images": 913
+    }
+   },
+   "found": {
+    "rtmw": {
+     "mean": 0.9822,
+     "ci95": [
+      0.9748,
+      0.9883
+     ],
+     "hands": 1798,
+     "images": 913
+    },
+    "mediapipe": {
+     "mean": 0.5328,
+     "ci95": [
+      0.5077,
+      0.5595
+     ],
+     "hands": 1798,
+     "images": 913
+    },
+    "rtmw_minus_mediapipe": {
+     "mean": 0.4494,
+     "ci95": [
+      0.4264,
+      0.4735
+     ],
+     "hands": 1798,
+     "images": 913
+    }
+   },
+   "nme_both_found": {
+    "hands": 954,
+    "rtmw_median": 0.0555,
+    "mediapipe_median": 0.0777
+   }
+  },
+  "hand < 32 px": {
+   "pck02": {
+    "rtmw": {
+     "mean": 0.8042,
+     "ci95": [
+      0.7897,
+      0.8183
+     ],
+     "hands": 1615,
+     "images": 782
+    },
+    "mediapipe": {
+     "mean": 0.279,
+     "ci95": [
+      0.2548,
+      0.3038
+     ],
+     "hands": 1615,
+     "images": 782
+    },
+    "rtmw_minus_mediapipe": {
+     "mean": 0.5252,
+     "ci95": [
+      0.5024,
+      0.5483
+     ],
+     "hands": 1615,
+     "images": 782
+    }
+   },
+   "pck01": {
+    "rtmw": {
+     "mean": 0.5599,
+     "ci95": [
+      0.5452,
+      0.5771
+     ],
+     "hands": 1615,
+     "images": 782
+    },
+    "mediapipe": {
+     "mean": 0.1835,
+     "ci95": [
+      0.1673,
+      0.2014
+     ],
+     "hands": 1615,
+     "images": 782
+    },
+    "rtmw_minus_mediapipe": {
+     "mean": 0.3763,
+     "ci95": [
+      0.3593,
+      0.3935
+     ],
+     "hands": 1615,
+     "images": 782
+    }
+   },
+   "found": {
+    "rtmw": {
+     "mean": 0.9864,
+     "ci95": [
+      0.9806,
+      0.9918
+     ],
+     "hands": 1615,
+     "images": 782
+    },
+    "mediapipe": {
+     "mean": 0.3362,
+     "ci95": [
+      0.3091,
+      0.3626
+     ],
+     "hands": 1615,
+     "images": 782
+    },
+    "rtmw_minus_mediapipe": {
+     "mean": 0.6502,
+     "ci95": [
+      0.6229,
+      0.6766
+     ],
+     "hands": 1615,
+     "images": 782
+    }
+   },
+   "nme_both_found": {
+    "hands": 542,
+    "rtmw_median": 0.0725,
+    "mediapipe_median": 0.0976
+   }
+  }
+ },
+ "speed": {
+  "rtmw_cuda_batch1": {
+   "model_ms_per_batch": 31.51,
+   "model_ms_per_frame": 31.51,
+   "end_to_end_ms_per_frame": 35.65,
+   "gpu_mib_before_session": 111,
+   "gpu_mib_after_run": 419
+  },
+  "rtmw_cuda_batch8": {
+   "model_ms_per_batch": 120.64,
+   "model_ms_per_frame": 15.08,
+   "end_to_end_ms_per_frame": 17.78,
+   "gpu_mib_before_session": 111,
+   "gpu_mib_after_run": 2113
+  },
+  "rtmw_cuda_batch32": {
+   "model_ms_per_batch": 354.95,
+   "model_ms_per_frame": 11.09,
+   "end_to_end_ms_per_frame": 14.8,
+   "gpu_mib_before_session": 111,
+   "gpu_mib_after_run": 2925
+  },
+  "rtmw_cpu_batch1": {
+   "model_ms_per_batch": 193.91,
+   "model_ms_per_frame": 193.91,
+   "end_to_end_ms_per_frame": 217.05,
+   "gpu_mib_before_session": 111,
+   "gpu_mib_after_run": 111
+  },
+  "yolox_m_cuda_batch1": {
+   "input_shape": [
+    "1",
+    "3",
+    "640",
+    "640"
+   ],
+   "model_ms_per_frame": 48.27,
+   "gpu_mib": 347
+  },
+  "mediapipe_cpu_image_mode": {
+   "ms_per_frame_mean": 30.8,
+   "ms_per_frame_p50": 30.55
+  },
+  "mediapipe_cpu_video_mode": {
+   "ms_per_frame_mean": 33.73
+  }
+ },
+ "seconds": 1003
+}
