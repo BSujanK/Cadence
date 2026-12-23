@@ -140,3 +140,10 @@ def test_a_transcript_correction_returns_a_lesson(client, ready):
     matches(r.json(), "api.ts", "Lesson")
     matches(r.json()["report"], "api.ts", "Report")
     matches(r.json()["report"]["segments"][0], "api.ts", "Segment")
+
+
+def test_imported_notes_keep_their_shape(client, ready):
+    r = client.post(
+        "/api/notes", files={"file": ("a.txt", b"Cohesion = water sticking")}
+    )
+    matches(r.json(), "api.ts", "Imported")

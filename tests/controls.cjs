@@ -69,15 +69,14 @@ const base = "http://127.0.0.1:8937";
         await p.fill("[name=pass]", crypto.randomUUID());
         await p.locator("dialog .primary").click();
         await p.locator(".drop").waitFor();
-        const subject = p.getByRole("combobox", {
-          name: "Subject",
-          exact: true,
-        });
-        await act(subject);
+        const subject = p.getByRole("combobox", { name: /^Subject/ });
+        await subject.fill("Marine biology");
+        assert.equal(await subject.inputValue(), "Marine biology");
+        const region = p.getByRole("combobox", { name: /Where are you/ });
+        await act(region);
         await list.waitFor();
         await p.keyboard.press("Escape");
         assert(await p.locator("dialog").isVisible());
-        const region = p.getByRole("combobox", { name: /Where are you/ });
         await act(region);
         await list.getByRole("option", { name: "Center 60%" }).click();
         assert.equal(await region.inputValue(), "center");

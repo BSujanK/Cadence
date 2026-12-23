@@ -13,8 +13,10 @@ import {
   type Entry,
   type Lesson,
   type Setup,
+  type Imported,
   feelings,
   blank,
+  api,
 } from "./api";
 export function Modal({
   title,
@@ -126,6 +128,22 @@ export function Login({
     </form>
   );
 }
+const termOf = (line: string) => line.split("=")[0].trim().toLowerCase();
+// Adds what an import found without replacing anything the teacher wrote.
+function merge(p: Profile, found: Imported, append: boolean) {
+  const lines = p.glossary.trim() ? p.glossary.trimEnd().split("\n") : [];
+  const known = new Set(lines.map(termOf));
+  for (const line of found.glossary) {
+    if (known.has(termOf(line))) continue;
+    if (lines.length >= 80 || [...lines, line].join("\n").length > 8000) break;
+    lines.push(line);
+    known.add(termOf(line));
+  }
+  const notes = append
+    ? [p.notes.trim(), found.notes].filter(Boolean).join("\n").slice(0, 16000)
+    : p.notes;
+  return { glossary: lines.join("\n"), notes };
+}
 export function LessonForm({
   d,
   start,
@@ -146,8 +164,35 @@ export function LessonForm({
     [file, select] = useState<File>(),
     [drag, over] = useState(false),
     [error, show] = useState("");
+  const [imported, report] = useState(""),
+    [reading, read] = useState(false);
   const change = (k: keyof Profile, v: string | number | string[]) =>
     set((old) => ({ ...old, [k]: v }));
+  // A file adds its text to the notes; pasted notes are already there.
+  async function importNotes(source: Blob, name: string, append: boolean) {
+    const body = new FormData();
+    body.append("file", source, name);
+    read(true);
+    report("");
+    try {
+      const found = await api<Imported>("notes", "POST", body);
+      set((old) => ({ ...old, ...merge(old, found, append) }));
+      const count = found.glossary.length;
+      report(
+        (count
+          ? "We found " +
+            count +
+            (count === 1 ? " word" : " words") +
+            " with a meaning. Check them before you save."
+          : "We found no “term = meaning” lines in these notes.") +
+          (found.cut ? " The notes were long, so we left some out." : ""),
+      );
+    } catch (error) {
+      report((error as Error).message);
+    } finally {
+      read(false);
+    }
+  }
   function pick(f?: File) {
     if (!f) return;
     select(f);
@@ -305,14 +350,19 @@ export function LessonForm({
       <div className="cols">
         <label>
           Subject
-          <select
+          <input
+            required
+            list="subjects"
+            maxLength={60}
             value={p.subject}
             onChange={(e) => change("subject", e.target.value)}
-          >
+          />
+          <datalist id="subjects">
             {session.subjects.map((s) => (
-              <option key={s}>{s}</option>
+              <option key={s} value={s} />
             ))}
-          </select>
+          </datalist>
+          <small>Clear the box to see our list, or type your own.</small>
         </label>
         {field("course", "Class or course", "Grade 9 · Section A", 80)}
       </div>
@@ -340,6 +390,21 @@ export function LessonForm({
           Class vocabulary & materials <ChevronDown />
         </summary>
         <div className="stack">
+          <label>
+            Import lesson notes
+            <input
+              type="file"
+              accept=".txt,.md,.docx,.pdf"
+              disabled={reading}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void importNotes(f, f.name, true);
+                e.target.value = "";
+              }}
+            />
+            <small>Text, Markdown, Word or PDF, up to 5 MB.</small>
+          </label>
+          <p role="status">{reading ? "Reading your notes…" : imported}</p>
           {field(
             "glossary",
             "Words and meanings · one per line",
@@ -367,6 +432,16 @@ export function LessonForm({
             16000,
             true,
           )}
+          <button
+            type="button"
+            className="lineBtn"
+            disabled={reading || !p.notes.trim()}
+            onClick={() =>
+              void importNotes(new Blob([p.notes]), "notes.txt", false)
+            }
+          >
+            Find words and meanings in these notes
+          </button>
         </div>
       </details>
       <details open={!!p.question}>

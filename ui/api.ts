@@ -131,6 +131,7 @@ export type Entry = {
   span: number | null;
 };
 export type Session = { name: string | null; subjects: string[] };
+export type Imported = { notes: string; glossary: string[]; cut: boolean };
 export const blank: Profile = {
   title: "",
   course: "",

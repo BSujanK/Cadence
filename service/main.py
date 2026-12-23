@@ -43,7 +43,7 @@ from pydantic import (
 )
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import data, explain, live, queue, storage
+from . import data, explain, live, notes, queue, storage
 from .coach import LEXICON, enrich, plan
 from .data import db, now
 from .failures import Failure, message, retryable
@@ -58,6 +58,7 @@ guard = threading.Lock()
 CAP = 2 * 1024**3
 PART = 8 * 1024**2
 PROBE_SECONDS = 120
+NOTES_SECONDS = 30
 NO_SPACE = "Free up space for the video plus another 4 GB on this computer."
 FAILS_PER_NAME = 10
 FAILS_TOTAL = 100
@@ -164,14 +165,15 @@ async def boundaries(request, call_next):
         recording = path == "/api/upload" or (
             path.startswith("/api/lesson/") and path.endswith("/recording")
         )
+        limit = 1500000
+        if recording:
+            limit = CAP + 100000
+        elif path == "/api/notes":
+            limit = notes.MAX_BYTES + 100000
         length = request.headers.get(
             "content-length", "0" if "transfer-encoding" not in request.headers else ""
         )
-        if (
-            len(length) > 12
-            or not length.isdigit()
-            or int(length) > (CAP + 100000 if recording else 1500000)
-        ):
+        if len(length) > 12 or not length.isdigit() or int(length) > limit:
             return JSONResponse(
                 {"detail": "We couldn’t check the file size or the file is too large."},
                 413,
@@ -221,7 +223,7 @@ class Login(BaseModel):
 class Profile(Base):
     title: str = Field(min_length=1, max_length=120)
     course: str = Field(min_length=1, max_length=80)
-    subject: str = Field(max_length=60)
+    subject: str = Field(min_length=1, max_length=60)
     region: Literal["full", "center", "left", "right", "off"] = "full"
     glossary: str = Field(default="", max_length=8000)
     familiar: str = Field(default="", max_length=3000)
@@ -234,8 +236,6 @@ class Profile(Base):
 
     @model_validator(mode="after")
     def check(self):
-        if self.subject not in LEXICON:
-            raise ValueError()
         if len(self.glossary.splitlines()) > 80 or any(
             len(x.partition("=")[0]) > 90 for x in self.glossary.splitlines()
         ):
@@ -433,6 +433,7 @@ def check_queue(c, owner):
 
 _AUTH = Depends(auth)
 _RECORDING = File()
+_NOTES = File()
 
 
 @app.get("/api/upload/space")
@@ -540,6 +541,38 @@ def receive(recording, raw):
         with open(folder / "input", "rb") as f:
             data.store.put(raw, f)
     return size, duration
+
+
+@app.post("/api/notes")
+def import_notes(file: UploadFile = _NOTES, owner=_AUTH):
+    name = (file.filename or "").lower()
+    suffix = next((s for s in notes.SUFFIXES if name.endswith(s)), None)
+    if not suffix:
+        fail(415, "Use a .txt, .md, .docx or .pdf file.")
+    if (file.size or 0) > notes.MAX_BYTES:
+        fail(413, "Use a notes file up to 5 MB.")
+    with data.scratch_folder() as folder:
+        path = folder / ("notes" + suffix)
+        path.write_bytes(file.file.read())
+        try:
+            done = subprocess.run(
+                [sys.executable, "-m", "service.notes", str(path)],
+                capture_output=True,
+                cwd=ROOT,
+                timeout=NOTES_SECONDS,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except subprocess.TimeoutExpired:
+            fail(422, "Reading this file took too long. Paste the text instead.")
+    try:
+        found = json.loads(done.stdout)
+    except ValueError:
+        logger.warning("notes_error code=%s", done.returncode)
+        fail(415, notes.UNREADABLE)
+    if "error" in found:
+        fail(422, found["error"])
+    return found
 
 
 @app.post("/api/checkins", status_code=201)

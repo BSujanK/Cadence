@@ -16,6 +16,12 @@ from tests.test_pipeline import home, job, lesson, row  # noqa: F401
 from tests.test_studio import client, insert, register, upload  # noqa: F401
 
 
+@pytest.fixture
+def parked(monkeypatch):
+    """Keep the app's worker off the queue, so a queued lesson stays queued."""
+    monkeypatch.setattr(data.queue, "claim", lambda *a: None)
+
+
 def clip(path, source, seconds):
     subprocess.run(
         [
@@ -150,6 +156,7 @@ def listed(c, uid):
     return next(e for e in c.get("/api/lessons").json()["items"] if e["id"] == uid)
 
 
+@pytest.mark.usefixtures("parked")
 @pytest.mark.parametrize(
     "reason,retryable",
     [("unreadable", False), ("no_signals", False), ("timeout", True), (None, True)],
@@ -241,6 +248,7 @@ def test_check_in_still_needs_a_finished_or_planned_lesson(
     assert open_room(client, uid).status_code == 404
 
 
+@pytest.mark.usefixtures("parked")
 def test_recording_added_after_a_check_in_keeps_its_replies(
     client,  # noqa: F811
     admin,
@@ -267,6 +275,7 @@ def test_recording_added_after_a_check_in_keeps_its_replies(
     assert len(list(data.store.root.rglob("upload-*"))) == 1
 
 
+@pytest.mark.usefixtures("parked")
 def test_another_recording_can_replace_one_that_cannot_be_analyzed(
     client,  # noqa: F811
     admin,
