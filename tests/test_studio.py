@@ -497,3 +497,12 @@ def test_upload_queue_is_capped_across_tenants(client, admin):
     register(client)
     r = upload(client, b"not a media file", "other-tenant-upload")
     assert r.status_code == 429 and r.json()["detail"].startswith("Several lessons")
+
+
+def test_taken_name_is_refused_without_leaving_a_tenant(client, admin):
+    b = {"name": "taken-name", "password": secrets.token_hex(13), "create": True}
+    assert client.post("/api/session", json=b).status_code == 200
+    r = client.post("/api/session", json={**b, "name": "Taken-Name"})
+    assert r.status_code == 409
+    assert r.json()["detail"] == "That username is taken. Try another one."
+    assert admin.execute("select count(*) n from tenants").fetchone()["n"] == 1

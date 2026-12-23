@@ -8,7 +8,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 
 from service import data, main, queue
 from service.text import ROOT
@@ -195,3 +197,16 @@ def test_lease_is_kept_while_the_upload_downloads(home, admin, monkeypatch):  # 
     monkeypatch.setattr(data.store, "get", slow)
     data.process(job(uid), threading.Event())
     assert (row(uid)["state"], job(uid)["state"]) == ("ready", "done")
+
+
+def test_tenant_setting_ends_with_its_transaction(home, monkeypatch):  # noqa: F811
+    """One pooled connection, so the second transaction reuses the first one's session."""
+    uid = lesson("queued")
+    with ConnectionPool(
+        data.URL, min_size=1, max_size=1, kwargs={"row_factory": dict_row}
+    ) as single:
+        monkeypatch.setattr(data, "pool", single)
+        with data.db(tenant=TENANT) as c:
+            assert c.execute("select id from lessons").fetchone()["id"] == uid
+        with data.db() as c:
+            assert c.execute("select count(*) n from lessons").fetchone()["n"] == 0
