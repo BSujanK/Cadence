@@ -580,7 +580,8 @@ MEMBER = "select id::text id,name,role,must_change pending,extract(epoch from cr
 def members(person=_ADMIN, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0):
     with db(tenant=person["tenant"]) as c:
         rows = c.execute(
-            MEMBER + " where state='active' order by created,id limit 51 offset %s",
+            MEMBER
+            + " where state='active' order by users.created,users.id limit 51 offset %s",
             (offset,),
         ).fetchall()
     return {"items": rows[:50], "more": len(rows) > 50}
