@@ -167,6 +167,8 @@ app.add_middleware(
 async def invalid(req, exc):
     if any(e["loc"] == ("body", "password") for e in exc.errors()):
         return JSONResponse({"detail": "Use a password of 12 to 128 characters."}, 422)
+    if any(e["loc"] == ("body", "retention_days") for e in exc.errors()):
+        return JSONResponse({"detail": "Choose between 30 and 730 days."}, 422)
     return JSONResponse(
         {
             "detail": "Check that you’ve filled in each required field and selected a supported file."
@@ -246,6 +248,10 @@ class NewMember(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(pattern=r"^[a-zA-Z0-9_.-]{2,40}$")
     password: str = Field(min_length=12, max_length=128)
+
+
+class Retention(Base):
+    retention_days: int = Field(ge=30, le=730, strict=True)
 
 
 class Confirm(BaseModel):
@@ -628,6 +634,25 @@ def delete_workspace(body: Confirm, request: Request, person=_ADMIN):
     with db(True, person["tenant"]) as c:
         remove_workspace(c, person["tenant"])
     return gone(request)
+
+
+WORKSPACE = "select name,retention_days,raw_retention_hours from tenants where id=%s"
+
+
+@app.get("/api/workspace")
+def workspace(person=_AUTH):
+    with db(tenant=person["tenant"]) as c:
+        return c.execute(WORKSPACE, (person["tenant"],)).fetchone()
+
+
+@app.patch("/api/workspace")
+def set_retention(body: Retention, person=_ADMIN):
+    with db(True, person["tenant"]) as c:
+        c.execute(
+            "update tenants set retention_days=%s where id=%s",
+            (body.retention_days, person["tenant"]),
+        )
+        return c.execute(WORKSPACE, (person["tenant"],)).fetchone()
 
 
 MEMBER = "select id::text id,name,role,must_change pending,extract(epoch from created)::bigint created from users"

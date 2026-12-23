@@ -66,7 +66,14 @@ import {
   type Reply,
 } from "./api";
 import { LessonForm, FeedbackForm, Login, Modal, Pending } from "./forms";
-import { PasswordForm, RecoveryCode, Members, DeleteForm } from "./account";
+import {
+  PasswordForm,
+  RecoveryCode,
+  Members,
+  DeleteForm,
+  Retention,
+  WorkspaceSettings,
+} from "./account";
 import { Player } from "./Player";
 import { Transcript } from "./Transcript";
 
@@ -125,6 +132,7 @@ type Dialog =
   | "Recovery code"
   | "Members"
   | "Delete account"
+  | "Workspace settings"
   | "Delete workspace"
   | "Class check-in"
   | "Export lesson";
@@ -1554,11 +1562,22 @@ function App() {
               <KeyRound />
               Change password
             </button>
-            {session.role === "admin" && (
-              <button className="lineBtn" onClick={() => open("Members")}>
-                <Users />
-                Members
-              </button>
+            {session.role === "admin" ? (
+              <>
+                <button className="lineBtn" onClick={() => open("Members")}>
+                  <Users />
+                  Members
+                </button>
+                <button
+                  className="lineBtn"
+                  onClick={() => open("Workspace settings")}
+                >
+                  <SlidersHorizontal />
+                  Workspace settings
+                </button>
+              </>
+            ) : (
+              <Retention run={task} />
             )}
             <button
               className="lineBtn"
@@ -1641,6 +1660,16 @@ function App() {
         );
       case "Members":
         return <Members me={session.name ?? ""} run={task} />;
+      case "Workspace settings":
+        return (
+          <WorkspaceSettings
+            run={task}
+            saved={(days) => {
+              open();
+              notify("Saved. We keep each lesson for " + days + " days.");
+            }}
+          />
+        );
       case "New lesson":
       case "Class settings":
         return (

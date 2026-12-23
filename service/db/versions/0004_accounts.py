@@ -1,4 +1,4 @@
-"""Account recovery codes, workspace members and deletion.
+"""Account recovery codes, workspace members, deletion and lesson retention.
 
 Revision ID: 0004
 Revises: 0003
@@ -58,6 +58,19 @@ FUNCTIONS = {
       where u.id = l.owner_id and u.state = 'deleting' and l.state <> 'deleting';
       update lessons l set state = 'deleting'
       where l.state = 'uploading' and l.created <= now() - interval '24 hours';
+      -- The fixed 30-day bound is the shortest retention allowed and lets lessons_created
+      -- narrow the scan before each tenant's own limit applies.
+      update jobs j set state = 'cancelled', lease_until = null, updated = now()
+      from lessons l join tenants t on t.id = l.tenant_id
+      where j.lesson_id = l.id and j.state in ('queued', 'running')
+        and l.state not in ('deleting', 'uploading')
+        and l.created <= now() - interval '30 days'
+        and l.created <= now() - make_interval(days => t.retention_days);
+      update lessons l set state = 'deleting'
+      from tenants t
+      where t.id = l.tenant_id and l.state not in ('deleting', 'uploading')
+        and l.created <= now() - interval '30 days'
+        and l.created <= now() - make_interval(days => t.retention_days);
       return query
         select l.id, l.tenant_id, l.media, false from lessons l where l.state = 'deleting'
         union all
@@ -80,7 +93,14 @@ def upgrade():
     role = first.app_role()
     op.execute("""alter table tenants add column state text not null default 'active'
       check (state in ('active', 'deleting'))""")
-    op.execute(f"grant update (state) on tenants to {role}")
+    op.execute(
+        "update tenants set retention_days = least(greatest(retention_days, 30), 730)"
+    )
+    op.execute("alter table tenants drop constraint tenants_retention_days_check")
+    op.execute("""alter table tenants add constraint tenants_retention_days_check
+      check (retention_days between 30 and 730)""")
+    op.execute(f"grant update (state, retention_days) on tenants to {role}")
+    op.execute("create index lessons_created on lessons(created)")
     op.execute("""alter table users
       add column recovery text,
       add column must_change boolean not null default false,
@@ -96,5 +116,11 @@ def downgrade():
         third.swap(signature, signature, body)
     op.execute("""alter table users
       drop column state, drop column must_change, drop column recovery""")
-    op.execute(f"revoke update (state) on tenants from {first.app_role()}")
+    op.execute("drop index lessons_created")
+    op.execute(
+        f"revoke update (state, retention_days) on tenants from {first.app_role()}"
+    )
+    op.execute("alter table tenants drop constraint tenants_retention_days_check")
+    op.execute("""alter table tenants add constraint tenants_retention_days_check
+      check (retention_days > 0)""")
     op.execute("alter table tenants drop column state")

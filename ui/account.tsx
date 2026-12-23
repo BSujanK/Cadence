@@ -6,6 +6,7 @@ import {
   UserPlus,
   UserMinus,
   Trash2,
+  CalendarClock,
 } from "lucide-react";
 import { api, save } from "./api";
 import "./account.css";
@@ -310,6 +311,84 @@ export function DeleteForm({
       <button className="danger lineBtn">
         <Trash2 />
         {workspace ? "Delete the workspace" : "Delete my account and lessons"}
+      </button>
+    </form>
+  );
+}
+type Workspace = {
+  name: string;
+  retention_days: number;
+  raw_retention_hours: number;
+};
+export function Retention({ run }: { run: Run }) {
+  const [w, set] = useState<Workspace>();
+  useEffect(() => {
+    run(async () => set(await api<Workspace>("workspace")));
+  }, []);
+  return w ? (
+    <p>
+      We delete each lesson {w.retention_days} days after you upload it. Your
+      workspace admin sets this.
+    </p>
+  ) : null;
+}
+export function WorkspaceSettings({
+  run,
+  saved,
+}: {
+  run: Run;
+  saved: (days: number) => void;
+}) {
+  const [w, set] = useState<Workspace>();
+  useEffect(() => {
+    run(async () => set(await api<Workspace>("workspace")));
+  }, []);
+  if (!w) return null;
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const days = Number(new FormData(e.currentTarget).get("days"));
+        run(async () => {
+          set(
+            await api<Workspace>("workspace", "PATCH", {
+              retention_days: days,
+            }),
+          );
+          saved(days);
+        });
+      }}
+    >
+      <h3>{w.name}</h3>
+      <label>
+        Keep each lesson for
+        <span className="days">
+          <input
+            type="number"
+            name="days"
+            inputMode="numeric"
+            min={30}
+            max={730}
+            step={1}
+            defaultValue={w.retention_days}
+            required
+          />
+          days
+        </span>
+        <small>
+          Between 30 and 730. When a lesson reaches this age we delete it with
+          its recording, report and class responses, for every member. If you
+          lower the number, we delete lessons that are already older straight
+          away.
+        </small>
+      </label>
+      <p>
+        We delete the original upload {w.raw_retention_hours} hours after the
+        analysis finishes. The playback copy stays until the lesson is deleted.
+      </p>
+      <button className="primary">
+        <CalendarClock />
+        Save
       </button>
     </form>
   );

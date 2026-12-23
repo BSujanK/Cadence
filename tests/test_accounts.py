@@ -1,11 +1,14 @@
 import re
 import secrets
 
+import psycopg
+import pytest
 from fastapi.testclient import TestClient
 
 from service import data, main
 from tests.test_studio import client as client  # noqa: PLC0414 - expose the shared pytest fixture
 from tests.test_studio import insert, play
+from tests.test_tenancy import raw
 
 
 def browser():
@@ -388,3 +391,79 @@ def test_admin_with_members_must_delete_the_whole_workspace(client, admin):
     ).fetchone()
     assert data.store.size(play(uid, owner)) is None
     assert other.get("/api/lesson/" + theirs).status_code == 200
+
+
+def aged(admin, uid, days):
+    admin.execute(
+        "update lessons set created=now()-make_interval(days=>%s),request=id::text where id=%s",
+        (days, uid),
+    )
+
+
+def test_sweeper_deletes_lessons_older_than_the_workspace_retention(client, admin):
+    signup(client)
+    owner = account(client.get("/api/session").json()["name"])
+    old = insert(client, owner)
+    aged(admin, old, 366)
+    recent = insert(client, owner)
+    aged(admin, recent, 364)
+    other = browser()
+    signup(other)
+    kept_owner = account(other.get("/api/session").json()["name"])
+    kept = insert(other, kept_owner)
+    aged(admin, kept, 366)
+    assert (
+        other.patch("/api/workspace", json={"retention_days": 730}).status_code == 200
+    )
+    admin.execute(
+        "insert into jobs(tenant_id,lesson_id,kind) values(%s,%s,'analyze')",
+        (owner["tenant"], old),
+    )
+    sweep_all()
+    assert not admin.execute("select 1 from lessons where id=%s", (old,)).fetchone()
+    assert data.store.size(play(old, owner)) is None
+    assert client.get("/api/lesson/" + recent).status_code == 200
+    assert other.get("/api/lesson/" + kept).status_code == 200
+
+
+def test_admin_sets_retention_within_bounds(client):
+    signup(client)
+    assert client.get("/api/workspace").json()["retention_days"] == 365
+    for days in (29, 731, "90"):
+        r = client.patch("/api/workspace", json={"retention_days": days})
+        assert r.status_code == 422, days
+    assert r.json()["detail"] == "Choose between 30 and 730 days."
+    for days in (30, 730):
+        r = client.patch("/api/workspace", json={"retention_days": days})
+        assert r.json()["retention_days"] == days
+
+
+def test_teacher_reads_but_cannot_change_retention(client):
+    signup(client)
+    add_teacher(client)
+    teacher, _ = first_sign_in()
+    assert teacher.get("/api/workspace").json()["retention_days"] == 365
+    r = teacher.patch("/api/workspace", json={"retention_days": 30})
+    assert r.status_code == 403
+    assert client.get("/api/workspace").json()["retention_days"] == 365
+
+
+def test_other_workspace_cannot_read_or_change_settings(client, clean):
+    signup(client, "school-a")
+    a = account("school-a")
+    other = browser()
+    signup(other, "school-b")
+    assert other.patch("/api/workspace", json={"retention_days": 30}).status_code == 200
+    assert other.get("/api/workspace").json()["name"] == "school-b"
+    assert client.get("/api/workspace").json()["retention_days"] == 365
+    with raw(clean, account("school-b")["tenant"]) as c:
+        assert not c.execute(
+            "update tenants set retention_days=30 where id=%s", (a["tenant"],)
+        ).rowcount
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            c.execute("update tenants set name='renamed'")
+    assert client.get("/api/workspace").json() == {
+        "name": "school-a",
+        "retention_days": 365,
+        "raw_retention_hours": 24,
+    }
