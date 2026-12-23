@@ -314,7 +314,7 @@ def pending(c, upload, owner):
     if not data.is_id(upload):
         fail(404, "Upload unavailable.")
     r = c.execute(
-        "select media from lessons where id=%s and owner_id=%s and state='uploading'",
+        "select media from lessons where id=%s and owner_id=%s and state='uploading' and media ? 'multipart'",
         (upload, owner["id"]),
     ).fetchone()
     if not r:
@@ -497,21 +497,37 @@ def earlier(c, owner, key):
 @app.post("/api/uploads")
 def start_upload(b: NewUpload, owner=_AUTH):
     tenant = owner["tenant"]
-    with db(tenant=tenant) as c:
-        check_queue(c, owner)
     uid = uuid.uuid4()
     raw = f"{tenant}/{uid}/upload"
-    upload, parts = data.store.start(raw, b.bytes, PART, b.type)
     with db(True, tenant) as c:
+        serialize(c, owner)
+        check_queue(c, owner)
+        if (
+            c.execute(
+                "select count(*) n from lessons where owner_id=%s and state='uploading'",
+                (owner["id"],),
+            ).fetchone()["n"]
+            >= 3
+        ):
+            fail(
+                429,
+                "Three of your uploads are still unfinished. Finish or cancel one, then try again.",
+            )
+        # The row comes first, so the sweeper can always find what the bucket holds.
         c.execute(
             "insert into lessons(id,tenant_id,owner_id,state,stage,media) values(%s,%s,%s,'uploading','Uploading',%s)",
-            (
-                uid,
-                tenant,
-                owner["id"],
-                Jsonb({"upload": raw, "multipart": upload, "bytes": b.bytes}),
-            ),
+            (uid, tenant, owner["id"], Jsonb({"upload": raw, "bytes": b.bytes})),
         )
+    try:
+        upload, parts = data.store.start(raw, b.bytes, PART, b.type)
+        with db(True, tenant) as c:
+            c.execute(
+                "update lessons set media=media||%s where id=%s",
+                (Jsonb({"multipart": upload}), uid),
+            )
+    except Exception:
+        discard(tenant, uid)
+        raise
     return {
         "upload": str(uid),
         "parts": [{"n": n, "url": url} for n, url in parts],
@@ -553,12 +569,11 @@ def complete_upload(
     except storage.Rejected:
         fail(400, "The upload did not finish. Try again.")
     size = data.store.size(raw) or 0
+    if size != media["bytes"]:
+        discard(tenant, upload)
+        fail(400, "The upload did not finish. Try again.")
     if size < 12 or size > CAP or not video_header(data.store.read(raw, 12)):
-        with db(True, tenant) as c:
-            c.execute(
-                "update lessons set state='deleting' where id=%s and state='uploading'",
-                (upload,),
-            )
+        discard(tenant, upload)
         if size < 12:
             fail(400, "This file is empty.")
         if size > CAP:
@@ -584,12 +599,16 @@ def abort_upload(upload: str, owner=_AUTH):
     with db(tenant=owner["tenant"]) as c:
         media = pending(c, upload, owner)
     data.store.abort(media["upload"], media["multipart"])
-    with db(True, owner["tenant"]) as c:
+    discard(owner["tenant"], upload)
+    return {"queued": True}
+
+
+def discard(tenant, upload):
+    with db(True, tenant) as c:
         c.execute(
             "update lessons set state='deleting' where id=%s and state='uploading'",
             (upload,),
         )
-    return {"queued": True}
 
 
 @app.get("/api/lessons")

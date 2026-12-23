@@ -103,8 +103,9 @@ def studio(clean, tmp_path, monkeypatch):
         yield c
 
 
-def send(c, body):
-    r = c.post("/api/uploads", json={"bytes": len(body), "type": "video/mp4"})
+def send(c, body, declared=None):
+    size = declared or len(body)
+    r = c.post("/api/uploads", json={"bytes": size, "type": "video/mp4"})
     assert r.status_code == 200
     start = r.json()
     etags = []
@@ -185,6 +186,40 @@ def test_aborted_upload_is_cleaned_up(studio, admin):
     assert studio.delete(f"/api/uploads/{upload}").status_code == 404
     data.sweep()
     assert not admin.execute("select 1 from lessons where id=%s", (upload,)).fetchone()
+
+
+def test_presigned_upload_of_another_size_is_discarded(studio, admin):
+    register(studio)
+    upload, etags = send(studio, VIDEO, declared=len(VIDEO) + 16)
+    r = complete(studio, upload, etags, "presigned-upload-4")
+    assert r.status_code == 400
+    state = admin.execute("select state from lessons where id=%s", (upload,))
+    assert state.fetchone()["state"] == "deleting"
+
+
+def test_unfinished_uploads_are_capped_per_owner(studio):
+    register(studio)
+    for _ in range(3):
+        send(studio, VIDEO)
+    r = studio.post("/api/uploads", json={"bytes": 100, "type": "video/mp4"})
+    assert r.status_code == 429 and r.json()["detail"].startswith("Three of your")
+
+
+def test_failed_multipart_start_leaves_a_row_for_the_sweeper(
+    studio, admin, monkeypatch
+):
+    register(studio)
+
+    def unavailable(*args):
+        raise OSError
+
+    monkeypatch.setattr(data.store, "start", unavailable)
+    with pytest.raises(OSError):
+        studio.post("/api/uploads", json={"bytes": 100, "type": "video/mp4"})
+    [lesson] = admin.execute("select id,state from lessons").fetchall()
+    assert lesson["state"] == "deleting"
+    data.sweep()
+    assert not admin.execute("select 1 from lessons").fetchone()
 
 
 @pytest.fixture
