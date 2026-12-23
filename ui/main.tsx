@@ -59,6 +59,7 @@ import {
   type Tip,
   type Session,
   type Entry,
+  type Setup,
   type Kind,
   type Reply,
 } from "./api";
@@ -109,6 +110,7 @@ type Tab = (typeof tabs)[number];
 type Page = "Studio" | "Lessons" | "Progress";
 type Dialog =
   | "New lesson"
+  | "Add recording"
   | "Class settings"
   | "Workspace"
   | "Add response"
@@ -186,6 +188,7 @@ function App() {
     [query, search] = useState(""),
     [menu, toggle] = useState(false);
   const [intent, want] = useState<Dialog | Page>();
+  const [setup, setSetup] = useState<Setup>();
   const [openReplies, preferReplies] = useState(false);
   const [allTips, showAllTips] = useState(false);
   const [alerts, setAlerts] = useState(() => window.Notification?.permission);
@@ -251,7 +254,8 @@ function App() {
       toggle(false);
       player.current?.pause();
     }
-    if (next === "New lesson") requestId.current = crypto.randomUUID();
+    if (next === "New lesson" || next === "Add recording")
+      requestId.current = crypto.randomUUID();
   }
   function needs(next: Page | Dialog) {
     if (!session.name) {
@@ -328,8 +332,8 @@ function App() {
     });
   }, []);
   useEffect(() => {
-    const waiting =
-      pending && entries.find((x) => x.id === pending)?.state !== "failed";
+    const state = entries.find((x) => x.id === pending)?.state,
+      waiting = pending && state !== "failed" && state !== "planned";
     if (
       !session.name ||
       (!waiting &&
@@ -360,6 +364,24 @@ function App() {
       clearTimeout(timer);
     };
   }, [entries, pending, session.name]);
+  const chosen = entries.find((x) => x.id === pending),
+    needsRecording =
+      chosen?.state === "planned" ||
+      (chosen?.state === "failed" && !chosen.retryable);
+  useEffect(() => {
+    if (!needsRecording) return;
+    let ignore = false;
+    api<Setup>("lesson/" + pending + "/setup")
+      .then((x) => {
+        if (!ignore) setSetup(x);
+      })
+      .catch((e) => {
+        if (!ignore && !(e instanceof SessionEnded)) error(e.message);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [pending, needsRecording, room.active ? room.sent : -1]);
   const processing =
     entries.find((x) => x.state === "running") ??
     entries.find((x) => x.state === "queued");
@@ -438,7 +460,9 @@ function App() {
         let x: { id: string };
         try {
           x = await upload<{ id: string }>(
-            "upload",
+            dialog === "Add recording"
+              ? "lesson/" + pending + "/recording"
+              : "upload",
             f,
             requestId.current,
             setSent,
@@ -463,6 +487,19 @@ function App() {
         choose("All");
         notify("Updated teaching notes");
       }
+    });
+  }
+  function planCheckin(profile: Profile) {
+    task(async () => {
+      const x = await api<{ id: string }>(
+        "checkins",
+        "POST",
+        profile,
+        requestId.current,
+      );
+      route("Studio");
+      wait(x.id);
+      await list();
     });
   }
   const stamp = (t: number) => (
@@ -1035,9 +1072,52 @@ function App() {
       </div>
     );
   }
+  function checkInFirst(job: Entry) {
+    const replies = setup?.id === job.id ? setup.replies : [];
+    return (
+      <section className="box job stack">
+        <small>Check-in first · {job.profile.course}</small>
+        <h1>{job.profile.title}</h1>
+        <h3 role="status">
+          {job.replies
+            ? job.replies + (job.replies === 1 ? " reply" : " replies")
+            : "No replies yet"}
+        </h3>
+        <p>
+          Run a check-in with your class now. When you add the recording, we’ll
+          analyze it and keep these replies with it.
+        </p>
+        {!room.active && setup?.id === job.id && shareButton()}
+        <button className="primary" onClick={() => open("Add recording")}>
+          <Plus />
+          Add the recording
+        </button>
+        {replies.length > 0 && (
+          <ul className="planReplies">
+            {replies.map((a) => (
+              <li key={a.id}>
+                <b>
+                  Clarity {a.clarity} of 5 · said “{a.feeling}”
+                </b>
+                {a.term && <span>Asked about: {a.term}</span>}
+                {a.answer !== null && (
+                  <span>Answered: {job.profile.choices[a.answer]}</span>
+                )}
+                {a.text && <span>{a.text}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+        <button className="lineBtn" onClick={() => route("Lessons")}>
+          View lessons
+        </button>
+      </section>
+    );
+  }
   function studio() {
     if (pending) {
       const job = entries.find((e) => e.id === pending);
+      if (job?.state === "planned") return checkInFirst(job);
       // The server measures uploads; the browser's own reading covers lessons queued without it.
       const length =
         job?.duration || Number(localStorage.getItem("length:" + pending));
@@ -1053,7 +1133,11 @@ function App() {
                 Retry
               </button>
             ) : (
-              <button className="primary" onClick={() => open("New lesson")}>
+              <button
+                className="primary"
+                disabled={setup?.id !== job.id}
+                onClick={() => open("Add recording")}
+              >
                 Choose another recording
               </button>
             )
@@ -1418,7 +1502,9 @@ function App() {
                     <small>
                       {x.state === "ready"
                         ? fmt(x.duration) + " · " + x.replies + " replies"
-                        : x.stage + " · " + x.progress + "%"}
+                        : x.state === "planned"
+                          ? x.stage + " · " + x.replies + " replies"
+                          : x.stage + " · " + x.progress + "%"}
                     </small>
                   )}
                   <button
@@ -1473,13 +1559,19 @@ function App() {
       case "Class check-in":
         return (
           <Live
-            doc={d}
+            doc={pending && setup?.id === pending ? setup : d}
             room={room}
             setRoom={setRoom}
             lost={lost}
             add={() => needs("New lesson")}
             view={(uid) =>
               task(async () => {
+                if (entries.find((x) => x.id === uid)?.state === "planned") {
+                  route("Studio");
+                  wait(uid);
+                  open();
+                  return;
+                }
                 await view(uid);
                 setTab("Class pulse");
                 preferReplies(true);
@@ -1524,13 +1616,16 @@ function App() {
           </div>
         );
       case "New lesson":
+      case "Add recording":
       case "Class settings":
         return (
           <LessonForm
-            d={dialog === "New lesson" ? undefined : d}
+            d={dialog === "Class settings" ? d : undefined}
+            start={dialog === "Add recording" ? setup : undefined}
             entries={entries}
             session={session}
             submit={submit}
+            plan={planCheckin}
           />
         );
       case "Add response":

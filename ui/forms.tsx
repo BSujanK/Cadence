@@ -12,6 +12,7 @@ import {
   type Session,
   type Entry,
   type Lesson,
+  type Setup,
   feelings,
   blank,
 } from "./api";
@@ -127,16 +128,21 @@ export function Login({
 }
 export function LessonForm({
   d,
+  start,
   session,
   entries,
   submit,
+  plan,
 }: {
   d?: Lesson;
+  start?: Setup;
   session: Session;
   entries: Entry[];
   submit: (p: Profile, file?: File) => void;
+  plan: (p: Profile) => void;
 }) {
-  const [p, set] = useState<Profile>(d?.profile || blank),
+  const [p, set] = useState<Profile>(d?.profile || start?.profile || blank),
+    [checkin, setCheckin] = useState(false),
     [file, select] = useState<File>(),
     [drag, over] = useState(false),
     [error, show] = useState("");
@@ -183,11 +189,13 @@ export function LessonForm({
       )}
     </label>
   );
+  const recording = !d && !checkin,
+    answered = (d ?? start)?.replies.length;
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (!d && !file) return show("Choose a recording first.");
+        if (recording && !file) return show("Choose a recording first.");
         if (file && file.size > 2147483648)
           return show("Choose a video below 2 GB.");
         if (
@@ -196,18 +204,43 @@ export function LessonForm({
             .size !== 3
         )
           return show("Enter three different answers.");
-        submit(
-          {
-            ...p,
-            checkTerm: p.question ? (p.checkTerm || "").trim() : "",
-            choices: p.question ? p.choices : [],
-            correct: p.question ? p.correct : 0,
-          },
-          file,
-        );
+        const profile = {
+          ...p,
+          checkTerm: p.question ? (p.checkTerm || "").trim() : "",
+          choices: p.question ? p.choices : [],
+          correct: p.question ? p.correct : 0,
+        };
+        if (checkin) plan(profile);
+        else submit(profile, file);
       }}
     >
-      {!d && (
+      {!d && !start && (
+        <div className="strip">
+          <button
+            type="button"
+            className={checkin ? "" : "on"}
+            aria-pressed={!checkin}
+            onClick={() => setCheckin(false)}
+          >
+            Add a recording
+          </button>
+          <button
+            type="button"
+            className={checkin ? "on" : ""}
+            aria-pressed={checkin}
+            onClick={() => setCheckin(true)}
+          >
+            Check-in first
+          </button>
+        </div>
+      )}
+      {checkin && (
+        <p>
+          Start a check-in with your class before there is a recording. We’ll
+          keep the replies and analyze the recording when you add it.
+        </p>
+      )}
+      {recording && (
         <>
           <label
             className={"drop " + (drag ? "drag" : "")}
@@ -239,7 +272,7 @@ export function LessonForm({
               onChange={(e) => pick(e.target.files?.[0])}
             />
           </label>
-          {entries.length > 0 && (
+          {!start && entries.length > 0 && (
             <label>
               Reuse a class profile
               <select
@@ -283,7 +316,7 @@ export function LessonForm({
         </label>
         {field("course", "Class or course", "Grade 9 · Section A", 80)}
       </div>
-      {!d && (
+      {recording && (
         <label>
           Where are you in the video?
           <select
@@ -340,8 +373,12 @@ export function LessonForm({
         <summary>
           Learning check <ChevronDown />
         </summary>
-        {d?.replies.length ? (
-          <p>Clear the replies before changing your question.</p>
+        {answered ? (
+          <p>
+            {d
+              ? "Clear the replies before changing your question."
+              : "Students have already replied, so the question stays as it is."}
+          </p>
         ) : (
           <div className="stack">
             {field(
@@ -394,7 +431,7 @@ export function LessonForm({
           </div>
         )}
       </details>
-      {!d && (
+      {recording && (
         <label className="check">
           <input type="checkbox" required />I have permission to process this
           recording and class data on this computer.
@@ -402,7 +439,11 @@ export function LessonForm({
       )}
       {error && <p role="alert">{error}</p>}
       <button className="primary">
-        {d ? "Save and refresh coaching" : "Analyze lesson"}
+        {d
+          ? "Save and refresh coaching"
+          : checkin
+            ? "Create check-in"
+            : "Analyze lesson"}
       </button>
     </form>
   );

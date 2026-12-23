@@ -159,14 +159,17 @@ async def boundaries(request, call_next):
     start = time.monotonic()
     rid = secrets.token_hex(6)
     if request.method not in ("GET", "HEAD"):
+        path = request.url.path
+        recording = path == "/api/upload" or (
+            path.startswith("/api/lesson/") and path.endswith("/recording")
+        )
         length = request.headers.get(
             "content-length", "0" if "transfer-encoding" not in request.headers else ""
         )
         if (
             len(length) > 12
             or not length.isdigit()
-            or int(length)
-            > (CAP + 100000 if request.url.path == "/api/upload" else 1500000)
+            or int(length) > (CAP + 100000 if recording else 1500000)
         ):
             return JSONResponse(
                 {"detail": "We couldn’t check the file size or the file is too large."},
@@ -177,7 +180,7 @@ async def boundaries(request, call_next):
             or request.headers.get("sec-fetch-site") == "cross-site"
         ):
             return JSONResponse({"detail": "Open Cadence directly."}, 403)
-        if request.url.path == "/api/upload" and not enough_space(int(length)):
+        if recording and not enough_space(int(length)):
             return JSONResponse({"detail": NO_SPACE}, 507)
     res = await call_next(request)
     res.headers.update(
@@ -461,37 +464,18 @@ def upload(
     key: str = Header(alias="Idempotency-Key", pattern="^[a-z0-9-]{12,64}$"),
     owner=_AUTH,
 ):
-    try:
-        p = Profile.model_validate_json(profile)
-    except ValidationError:
-        fail(422, "Check your course name, glossary and quiz choices.")
+    p = parse_profile(profile)
     tenant = owner["tenant"]
     with db(tenant=tenant) as c:
         r = earlier(c, owner, key)
         if r:
             return r
         check_queue(c, owner)
-    size = recording.size or 0
-    if size < 12:
-        fail(400, "This file is empty.")
-    if size > CAP:
-        fail(413, "Use a file up to 2 GB.")
-    if shutil.disk_usage(data.HOME).free < size + 4 * 1024**3:
-        fail(507, NO_SPACE)
-    sample = recording.file.read(12)
-    recording.file.seek(0)
-    if not video_header(sample):
-        fail(415, "Use MP4, MOV or WebM.")
     uid = uuid.uuid4()
     raw = f"{tenant}/{uid}/upload"
     keep = False
     try:
-        with data.scratch_folder() as folder:
-            with open(folder / "input", "wb") as out:
-                shutil.copyfileobj(recording.file, out, 1024 * 1024)
-            duration = measure(folder / "input")
-            with open(folder / "input", "rb") as f:
-                data.store.put(raw, f)
+        size, duration = receive(recording, raw)
         with db(True, tenant) as c:
             serialize(c, owner)
             r = earlier(c, owner, key)
@@ -515,6 +499,121 @@ def upload(
     finally:
         if not keep:
             data.store.delete(raw)
+
+
+def parse_profile(profile):
+    try:
+        return Profile.model_validate_json(profile)
+    except ValidationError:
+        fail(422, "Check your course name, glossary and quiz choices.")
+
+
+def receive(recording, raw):
+    """Check an uploaded recording and store it under raw; returns its size and length."""
+    size = recording.size or 0
+    if size < 12:
+        fail(400, "This file is empty.")
+    if size > CAP:
+        fail(413, "Use a file up to 2 GB.")
+    if shutil.disk_usage(data.HOME).free < size + 4 * 1024**3:
+        fail(507, NO_SPACE)
+    sample = recording.file.read(12)
+    recording.file.seek(0)
+    if not video_header(sample):
+        fail(415, "Use MP4, MOV or WebM.")
+    with data.scratch_folder() as folder:
+        with open(folder / "input", "wb") as out:
+            shutil.copyfileobj(recording.file, out, 1024 * 1024)
+        duration = measure(folder / "input")
+        with open(folder / "input", "rb") as f:
+            data.store.put(raw, f)
+    return size, duration
+
+
+@app.post("/api/checkins", status_code=201)
+def plan_checkin(
+    p: Profile,
+    key: str = Header(alias="Idempotency-Key", pattern="^[a-z0-9-]{12,64}$"),
+    owner=_AUTH,
+):
+    with db(True, owner["tenant"]) as c:
+        serialize(c, owner)
+        r = earlier(c, owner, key)
+        if r:
+            return r
+        uid = uuid.uuid4()
+        c.execute(
+            "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile) values(%s,%s,%s,%s,'planned','No recording yet',%s)",
+            (uid, owner["tenant"], owner["id"], key, Jsonb(p.model_dump())),
+        )
+    return {"id": str(uid)}
+
+
+@app.get("/api/lesson/{uid}/setup")
+def setup(uid: str, owner=_AUTH):
+    """What a lesson without a report can show: its profile and the replies so far."""
+    with db(tenant=owner["tenant"]) as c:
+        r = lesson(c, uid, owner)
+        replies = lesson_replies(c, uid)
+    return {"id": uid, "rev": r["rev"], "profile": r["profile"], "replies": replies}
+
+
+def takes_recording(c, r, p):
+    """Fail unless the lesson is waiting for a recording and p keeps any answered question."""
+    if r["state"] != "planned" and not (
+        r["state"] == "failed" and not retryable(r["failure"])
+    ):
+        fail(409, "This lesson already has a recording.")
+    keep_question(lesson_replies(c, r["id"]), r["profile"], p)
+
+
+@app.post("/api/lesson/{uid}/recording", status_code=202)
+def attach(
+    uid: str,
+    profile: str = Form(),
+    consent: Literal["yes"] = Form(),
+    recording: UploadFile = _RECORDING,
+    key: str = Header(alias="Idempotency-Key", pattern="^[a-z0-9-]{12,64}$"),
+    owner=_AUTH,
+):
+    p = parse_profile(profile).model_dump()
+    tenant = owner["tenant"]
+    with db(tenant=tenant) as c:
+        r = lesson(c, uid, owner)
+        if earlier(c, owner, key) == {"id": uid}:
+            return {"id": uid}
+        takes_recording(c, r, p)
+        check_queue(c, owner)
+    # A name of its own, so a second attempt cannot overwrite or delete the first one's file.
+    raw = f"{tenant}/{uid}/upload-{secrets.token_hex(8)}"
+    keep = False
+    try:
+        size, duration = receive(recording, raw)
+        with db(True, tenant) as c:
+            serialize(c, owner)
+            r = lesson(c, uid, owner)
+            if earlier(c, owner, key) == {"id": uid}:
+                return {"id": uid}
+            takes_recording(c, r, p)
+            check_queue(c, owner)
+            c.execute(
+                "update lessons set state='queued',stage='Queued',progress=0,attempt=0,failure=null,request=%s,profile=%s,media=%s,rev=rev+1 where id=%s",
+                (
+                    key,
+                    Jsonb(p),
+                    Jsonb({"upload": raw, "bytes": size, "duration": duration}),
+                    uid,
+                ),
+            )
+            queue.enqueue(c, tenant, uid)
+        keep = True
+    finally:
+        if not keep:
+            data.store.delete(raw)
+    if "upload" in r["media"]:
+        data.store.delete(r["media"]["upload"])
+    live.close(uid=uid)
+    return {"id": uid}
 
 
 def video_header(sample):
@@ -729,17 +828,31 @@ def get_lesson(uid: str, request: Request):
     return detail(uid, auth(request))
 
 
+def lesson_replies(c, uid):
+    return [
+        v["body"]
+        for v in c.execute(
+            "select body from replies where lesson_id=%s order by seq desc", (uid,)
+        )
+    ]
+
+
+def keep_question(replies, old, p):
+    if replies and any(
+        p[k] != old.get(k, "") for k in ["question", "choices", "correct", "checkTerm"]
+    ):
+        fail(
+            409,
+            "This question already has replies. You can change it only after clearing those replies.",
+        )
+
+
 def detail(uid, owner):
     with db(tenant=owner["tenant"]) as c:
         r = lesson(c, uid, owner)
         if r["state"] != "ready":
             fail(409, "Analysis has not finished.")
-        replies = [
-            v["body"]
-            for v in c.execute(
-                "select body from replies where lesson_id=%s order by seq desc", (uid,)
-            )
-        ]
+        replies = lesson_replies(c, uid)
         votes = {
             v["item"]: v["value"]
             for v in c.execute(
@@ -868,13 +981,7 @@ def edit(uid: str, b: Settings, owner=_AUTH):
             409,
             "To change where we look for hands, upload the video again and choose a different area.",
         )
-    if original["replies"] and any(
-        p[k] != old.get(k, "") for k in ["question", "choices", "correct", "checkTerm"]
-    ):
-        fail(
-            409,
-            "This question already has replies. You can change it only after clearing those replies.",
-        )
+    keep_question(original["replies"], old, p)
     d = original["report"]
     enriched = enrich(d, p)
     with live.lock, db(True, owner["tenant"]) as c:

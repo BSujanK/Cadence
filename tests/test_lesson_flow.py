@@ -5,10 +5,11 @@ import threading
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
+import httpx
 import psycopg
 import pytest
 
-from service import data, main, signals
+from service import data, live, main, signals
 from tests.conftest import create, drop, migrate, on
 from tests.test_pipeline import home, job, lesson, row  # noqa: F401
 from tests.test_studio import client, insert, register, upload  # noqa: F401
@@ -161,6 +162,123 @@ def test_retry_is_offered_only_when_it_could_help(client, admin, reason, retryab
     r = client.post(f"/api/lesson/{uid}/retry")
     assert r.status_code == (200 if retryable else 409)
     assert listed(client, uid)["state"] == ("queued" if retryable else "failed")
+
+
+def check_in(c, key="check-in-only-1"):
+    words = "Surface tension = the pull at a liquid's surface\nmolecules = atoms"
+    profile = {**main.demo()["profile"], "glossary": words}
+    return c.post("/api/checkins", json=profile, headers={"Idempotency-Key": key})
+
+
+def open_room(c, uid, rev=1):
+    return c.post(f"/api/lesson/{uid}/live", json={"address": "127.0.0.1", "rev": rev})
+
+
+@pytest.fixture
+def phones(monkeypatch):
+    """Call with an opened check-in's URL to get a student's client."""
+    monkeypatch.setattr(live, "interfaces", lambda: {"127.0.0.1": "Test"})
+    opened = []
+
+    def phone(url):
+        parsed = urlsplit(url)
+        opened.append(
+            httpx.Client(
+                base_url="http://" + parsed.netloc,
+                headers={"X-Room": parsed.fragment},
+                trust_env=False,
+                timeout=6,
+            )
+        )
+        return opened[-1]
+
+    yield phone
+    live.close()
+    for c in opened:
+        c.close()
+
+
+def answer(phone, n=1):
+    reply = {"id": f"{n:032d}", "clarity": 4, "feeling": "Unsure", "answer": 0}
+    return phone.post("/submit", json={**reply, "term": "surface tension"})
+
+
+def attach(c, uid, body, key="recording-added-1", **changes):
+    profile = {**main.demo()["profile"], **changes}
+    return c.post(
+        f"/api/lesson/{uid}/recording",
+        headers={"Idempotency-Key": key},
+        files={"recording": ("clip.mp4", body)},
+        data={"profile": json.dumps(profile), "consent": "yes"},
+    )
+
+
+def test_check_in_runs_before_there_is_a_recording(client, phones):  # noqa: F811
+    register(client)
+    uid = check_in(client).json()["id"]
+    assert check_in(client).json() == {"id": uid}
+    entry = listed(client, uid)
+    assert (entry["state"], entry["duration"]) == ("planned", None)
+    assert client.get("/api/lesson/" + uid).status_code == 409
+    phone = phones(open_room(client, uid).json()["url"])
+    assert phone.get("/question").json()["terms"] == ["surface tension", "molecules"]
+    assert answer(phone).status_code == 200
+    setup = client.get(f"/api/lesson/{uid}/setup").json()
+    assert [r["feeling"] for r in setup["replies"]] == ["Unsure"]
+    assert setup["rev"] == 2 and listed(client, uid)["replies"] == 1
+
+
+@pytest.mark.parametrize("state", ["queued", "running", "failed"])
+def test_check_in_still_needs_a_finished_or_planned_lesson(
+    client,  # noqa: F811
+    admin,
+    phones,
+    state,
+):
+    uid = insert(client)
+    admin.execute("update lessons set state=%s where id=%s", (state, uid))
+    assert open_room(client, uid).status_code == 404
+
+
+def test_recording_added_after_a_check_in_keeps_its_replies(
+    client,  # noqa: F811
+    admin,
+    phones,
+    tmp_path,
+):
+    register(client)
+    uid = check_in(client).json()["id"]
+    phone = phones(open_room(client, uid).json()["url"])
+    assert answer(phone).status_code == 200
+    body = clip(tmp_path / "class.mp4", "color=size=64x64:rate=5", 3)
+    changed = attach(client, uid, body, question="", choices=[], checkTerm="")
+    assert changed.status_code == 409
+    assert attach(client, uid, body).json() == {"id": uid}
+    assert attach(client, uid, body).json() == {"id": uid}
+    second = attach(client, uid, body, "recording-added-2")
+    assert second.status_code == 409
+    entry = listed(client, uid)
+    assert (entry["state"], entry["replies"]) == ("queued", 1)
+    assert entry["duration"] == pytest.approx(3, abs=0.1)
+    assert client.get("/api/live").json() == {"active": False}
+    jobs = admin.execute("select state from jobs where lesson_id=%s", (uid,))
+    assert jobs.fetchall() == [{"state": "queued"}]
+    assert len(list(data.store.root.rglob("upload-*"))) == 1
+
+
+def test_another_recording_can_replace_one_that_cannot_be_analyzed(
+    client,  # noqa: F811
+    admin,
+    tmp_path,
+):
+    uid = insert(client)
+    body = clip(tmp_path / "class.mp4", "color=size=64x64:rate=5", 3)
+    assert attach(client, uid, body).status_code == 409
+    admin.execute(
+        "update lessons set state='failed',failure='no_signals' where id=%s", (uid,)
+    )
+    assert attach(client, uid, body).status_code == 202
+    assert listed(client, uid)["state"] == "queued"
 
 
 def test_lesson_flow_migration_goes_down_and_up(database):

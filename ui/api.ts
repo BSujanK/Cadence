@@ -104,6 +104,12 @@ export type Lesson = {
   replies: Reply[];
   votes: Record<string, number>;
 };
+export type Setup = {
+  id: string;
+  rev: number;
+  profile: Profile;
+  replies: Reply[];
+};
 export type Entry = {
   id: string;
   created: number;
