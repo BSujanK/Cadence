@@ -387,9 +387,9 @@ export function SwarmPanel({
             How this simulation works <ChevronDown />
           </summary>
           <p>
-            Cadence uses 12 sets of rules to imagine how different students
-            might follow a lesson. Change the class experience to try a group
-            that’s new to the topic or already knows the basics.
+            We use 12 sets of rules to imagine how different students might
+            follow a lesson. Change the class experience to try a group that’s
+            new to the topic or already knows the basics.
           </p>
           <p>
             We checked {reviewed} of {report.segments.length} parts of the

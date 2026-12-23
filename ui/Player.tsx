@@ -12,7 +12,7 @@ import {
   Rewind,
   FastForward,
 } from "lucide-react";
-import { fmt, type Lesson } from "./api";
+import { fmt, pitchLevel, type Lesson } from "./api";
 
 function Trace({
   d,
@@ -157,7 +157,9 @@ function Trace({
             }}
           >
             {fmt(hover)} ·{" "}
-            {r.voice.track[pos] ? Math.round(r.voice.track[pos]) + " Hz" : "—"}{" "}
+            {r.voice.track[pos] && r.voice.median
+              ? pitchLevel(r.voice.track[pos], r.voice.median)
+              : "No pitch reading"}{" "}
             ·{" "}
             {r.gestures.visible[pos]
               ? r.gestures.visible[pos] === 1

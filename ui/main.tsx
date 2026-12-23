@@ -622,10 +622,11 @@ function App() {
           )}
           {!tips.length && (
             <div className="box">
-              <h3>No matching observation</h3>
+              <h3>Nothing to show here yet</h3>
               <p>
-                Check signal coverage or add lesson terms in class settings.
-                Missing evidence has no penalty.
+                Choose All to see your other notes, or add the words you teach
+                in Class settings. If we couldn’t check something, we don’t
+                count it against you.
               </p>
             </div>
           )}
@@ -800,7 +801,7 @@ function App() {
                   " in the student examples you added. "}
               {t.cue
                 ? "You may have explained it around this point."
-                : "I couldn’t find a definition here. Try giving an example."}
+                : "We couldn’t find a definition here. Try giving an example."}
             </p>
             {t.note && (
               <p>
@@ -993,7 +994,7 @@ function App() {
         </div>
         <h3>In their own words</h3>
         <p className="small">
-          Students chose the feelings above. Cadence guesses the tone of written
+          Students chose the feelings above. We guess the tone of written
           comments and can get it wrong. Read the comment before drawing
           conclusions.
         </p>
@@ -1147,11 +1148,7 @@ function App() {
             <div className="snapshot">
               {(
                 [
-                  [
-                    "Voice",
-                    r.voice.median ? r.voice.median + " Hz" : "—",
-                    "Typical pitch",
-                  ],
+                  ["Voice", r.rate ?? "—", "Words a minute"],
                   [
                     "Gesture",
                     r.visibility !== null ? r.visibility + "%" : "—",
@@ -1376,11 +1373,6 @@ function App() {
                     sub="Words per min"
                   />
                   <Meter
-                    label="Pitch"
-                    value={x.span === null ? "—" : String(x.span)}
-                    sub="Semitones"
-                  />
-                  <Meter
                     label="Hands"
                     value={x.visibility === null ? "—" : x.visibility + "%"}
                     sub="Visible"
@@ -1489,7 +1481,7 @@ function App() {
           <div className="stack">
             <h3>{session.name}</h3>
             <p>
-              Cadence signs you out after 12 hours. Your recordings stay on this
+              We sign you out after 12 hours. Your recordings stay on this
               computer until you remove them in Lessons. That won’t delete
               downloads or backups.
             </p>

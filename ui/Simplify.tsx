@@ -88,7 +88,7 @@ const tips: Record<Category, string> = {
   Grammar:
     "These are possible slips in spoken English. The transcript can also mishear words.",
   Accuracy:
-    "Cadence compares statements with related course notes and glossary definitions. It can miss mistakes or misunderstand context.",
+    "We compare what you said with your course notes and glossary definitions. We can miss mistakes or misunderstand the context.",
   Understanding:
     "A right answer is one clue. Ask students to use the word in a different example before moving on.",
 };
