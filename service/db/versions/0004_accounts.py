@@ -1,4 +1,4 @@
-"""Account recovery codes.
+"""Account recovery codes and workspace members.
 
 Revision ID: 0004
 Revises: 0003
@@ -17,19 +17,76 @@ first = importlib.import_module("versions.0001_tenants_lessons_jobs")
 third = importlib.import_module("versions.0003_sweep_clock")
 
 LOCAL_USER = "cadence_local_user(text)"
-LOCAL_USER_BODY = """
-create function cadence_local_user(login text)
-returns table(id uuid, tenant uuid, name text, secret text, recovery text)
-language sql stable security definer set search_path = public, pg_temp as $$
-  select id, tenant_id, name, secret, recovery from users
-  where issuer = 'local' and subject = lower(login) $$"""
+SESSION = "cadence_session(bytea)"
+SWEEP = "cadence_sweep()"
+FUNCTIONS = {
+    LOCAL_USER: """
+    create function cadence_local_user(login text)
+    returns table(id uuid, tenant uuid, name text, secret text, recovery text,
+                  role text, must_change boolean)
+    language sql stable security definer set search_path = public, pg_temp as $$
+      select id, tenant_id, name, secret, recovery, role, must_change from users
+      where issuer = 'local' and subject = lower(login) and state = 'active' $$""",
+    SESSION: """
+    create function cadence_session(token bytea)
+    returns table(id uuid, tenant uuid, name text, expires bigint, role text,
+                  must_change boolean)
+    language sql stable security definer set search_path = public, pg_temp as $$
+      select u.id, u.tenant_id, u.name, extract(epoch from s.expires)::bigint, u.role,
+        u.must_change
+      from sessions s join users u on u.id = s.user_id
+      where s.digest = token and s.expires > now() and u.state = 'active' $$""",
+    # Every column is qualified: the output columns id and tenant shadow bare names.
+    SWEEP: """
+    create function cadence_sweep()
+    returns table(id uuid, tenant uuid, media jsonb, raw boolean)
+    language plpgsql security definer set search_path = public, pg_temp as $$
+    begin
+      delete from sessions s where s.expires <= now();
+      delete from users u where u.state = 'deleting'
+        and not exists (select 1 from lessons l where l.owner_id = u.id);
+      -- Jobs before lessons, the order the worker locks them in. This also catches a
+      -- lesson that an upload already in flight wrote after its owner was removed.
+      update jobs j set state = 'cancelled', lease_until = null, updated = now()
+      from lessons l join users u on u.id = l.owner_id
+      where j.lesson_id = l.id and j.state in ('queued', 'running')
+        and u.state = 'deleting' and l.state <> 'deleting';
+      update lessons l set state = 'deleting'
+      from users u
+      where u.id = l.owner_id and u.state = 'deleting' and l.state <> 'deleting';
+      update lessons l set state = 'deleting'
+      where l.state = 'uploading' and l.created <= now() - interval '24 hours';
+      return query
+        select l.id, l.tenant_id, l.media, false from lessons l where l.state = 'deleting'
+        union all
+        select l.id, l.tenant_id, l.media, true from lessons l
+        join tenants t on t.id = l.tenant_id
+        where l.state = 'ready' and l.media ? 'upload' and exists (
+          select 1 from jobs j
+          where j.lesson_id = l.id and j.kind = 'analyze' and j.state = 'done'
+            and j.updated + make_interval(hours => t.raw_retention_hours) <= now());
+    end $$""",
+}
+EARLIER = {
+    LOCAL_USER: first.FUNCTIONS[LOCAL_USER],
+    SESSION: first.FUNCTIONS[SESSION],
+    SWEEP: third.SWEEP,
+}
 
 
 def upgrade():
-    op.execute("alter table users add column recovery text")
-    third.swap(LOCAL_USER, LOCAL_USER, LOCAL_USER_BODY)
+    op.execute("""alter table users
+      add column recovery text,
+      add column must_change boolean not null default false,
+      add column state text not null default 'active'
+        check (state in ('active', 'deleting'))""")
+    op.execute("create index users_deleting on users(id) where state = 'deleting'")
+    for signature, body in FUNCTIONS.items():
+        third.swap(signature, signature, body)
 
 
 def downgrade():
-    third.swap(LOCAL_USER, LOCAL_USER, first.FUNCTIONS[LOCAL_USER])
-    op.execute("alter table users drop column recovery")
+    for signature, body in EARLIER.items():
+        third.swap(signature, signature, body)
+    op.execute("""alter table users
+      drop column state, drop column must_change, drop column recovery""")

@@ -242,6 +242,12 @@ class Recover(BaseModel):
     password: str = Field(min_length=12, max_length=128)
 
 
+class NewMember(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[a-zA-Z0-9_.-]{2,40}$")
+    password: str = Field(min_length=12, max_length=128)
+
+
 class NewPassword(BaseModel):
     model_config = ConfigDict(extra="forbid")
     current: str = Field(min_length=1, max_length=128)
@@ -326,10 +332,17 @@ def session(request: Request):
         ).fetchone()
 
 
-def auth(request: Request):
+def signed(request: Request):
     person = session(request)
     if not person:
         fail(401, "Sign in to your private workspace.")
+    return person
+
+
+def auth(request: Request):
+    person = signed(request)
+    if person["must_change"]:
+        fail(403, "Choose a new password first.")
     return person
 
 
@@ -362,7 +375,12 @@ def pending(c, upload, owner):
 @app.get("/api/session")
 def me(request: Request):
     p = session(request)
-    return {"name": p["name"] if p else None, "subjects": list(LEXICON)}
+    return {
+        "name": p["name"] if p else None,
+        "role": p["role"] if p else None,
+        "change": bool(p and p["must_change"]),
+        "subjects": list(LEXICON),
+    }
 
 
 @app.post("/api/session")
@@ -370,7 +388,7 @@ def login(body: Login, request: Request):
     name = body.name.lower()
     stamp = now()
     throttle(name, stamp, not body.create)
-    extra = {}
+    extra = {"role": "admin", "change": False}
     if body.create:
         hashed = ph.hash(body.password)
         extra["recovery"] = recovery_code()
@@ -396,6 +414,7 @@ def login(body: Login, request: Request):
             ph.verify(r["secret"], body.password)
             owner, tenant = r["id"], r["tenant"]
             release(name, stamp)
+            extra = {"role": r["role"], "change": r["must_change"]}
         except VerificationError:
             fail(401, "Check your username and password.")
     return begin(request, owner, tenant, {"name": body.name, **extra})
@@ -434,12 +453,17 @@ def recover(body: Recover, request: Request):
     hashed, rotated = ph.hash(body.password), ph.hash(plain(code))
     with db(True, r["tenant"]) as c:
         if not c.execute(
-            "update users set secret=%s,recovery=%s where id=%s and recovery=%s",
+            "update users set secret=%s,recovery=%s,must_change=false where id=%s and recovery=%s",
             (hashed, rotated, r["id"], r["recovery"]),
         ).rowcount:
             fail(401, WRONG_CODE)
         c.execute("delete from sessions where user_id=%s", (r["id"],))
-    return begin(request, r["id"], r["tenant"], {"name": r["name"], "recovery": code})
+    return begin(
+        request,
+        r["id"],
+        r["tenant"],
+        {"name": r["name"], "role": r["role"], "change": False, "recovery": code},
+    )
 
 
 @app.delete("/api/session")
@@ -478,6 +502,16 @@ def check_queue(c, owner):
 
 
 _AUTH = Depends(auth)
+_SIGNED = Depends(signed)
+
+
+def admin(person=_AUTH):
+    if person["role"] != "admin":
+        fail(403, "Only the workspace admin can do this.")
+    return person
+
+
+_ADMIN = Depends(admin)
 _RECORDING = File()
 
 
@@ -486,35 +520,94 @@ def check_password(person, password, wrong):
     name, stamp = person["name"].lower(), now()
     throttle(name, stamp)
     with db(tenant=person["tenant"]) as c:
-        secret = c.execute(
-            "select secret from users where id=%s", (person["id"],)
-        ).fetchone()["secret"]
+        r = c.execute(
+            "select secret,recovery from users where id=%s", (person["id"],)
+        ).fetchone()
     try:
-        ph.verify(secret, password)
+        ph.verify(r["secret"], password)
     except VerificationError:
         fail(403, wrong)
     release(name, stamp)
-    return secret
+    return r
 
 
 @app.post("/api/account/password")
-def change_password(body: NewPassword, request: Request, person=_AUTH):
+def change_password(body: NewPassword, request: Request, person=_SIGNED):
     if body.password == body.current:
         fail(422, "Choose a password different from your current one.")
     old = check_password(person, body.current, "Check your current password.")
     hashed = ph.hash(body.password)
+    # An account an admin created has no code until its owner picks a password.
+    code = None if old["recovery"] else recovery_code()
+    recovery = ph.hash(plain(code)) if code else old["recovery"]
     with db(True, person["tenant"]) as c:
         # Comparing the old hash makes two concurrent changes settle on one password.
         if not c.execute(
-            "update users set secret=%s where id=%s and secret=%s",
-            (hashed, person["id"], old),
+            "update users set secret=%s,recovery=%s,must_change=false where id=%s and secret=%s",
+            (hashed, recovery, person["id"], old["secret"]),
         ).rowcount:
             fail(409, "Your password was changed in another window. Sign in again.")
         c.execute(
             "delete from sessions where user_id=%s and digest<>%s",
             (person["id"], digest(token(request))),
         )
-    return {}
+    return {"recovery": code} if code else {}
+
+
+def remove_member(c, uid):
+    """Sign the member out and hand their lessons to the sweeper, which deletes the account after."""
+    if not c.execute(
+        "update users set state='deleting' where id=%s and state='active'", (uid,)
+    ).rowcount:
+        fail(404, "Member unavailable.")
+    c.execute("delete from sessions where user_id=%s", (uid,))
+    # Jobs before lessons, the order the worker locks them in.
+    c.execute(
+        "update jobs set state='cancelled',lease_until=null,updated=now()"
+        " where state in ('queued','running') and lesson_id in (select id from lessons where owner_id=%s)",
+        (uid,),
+    )
+    c.execute(
+        "update lessons set state='deleting' where owner_id=%s and state<>'deleting'",
+        (uid,),
+    )
+
+
+MEMBER = "select id::text id,name,role,must_change pending,extract(epoch from created)::bigint created from users"
+
+
+@app.get("/api/members")
+def members(person=_ADMIN, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0):
+    with db(tenant=person["tenant"]) as c:
+        rows = c.execute(
+            MEMBER + " where state='active' order by created,id limit 51 offset %s",
+            (offset,),
+        ).fetchall()
+    return {"items": rows[:50], "more": len(rows) > 50}
+
+
+@app.post("/api/members", status_code=201)
+def add_member(body: NewMember, person=_ADMIN):
+    uid = uuid.uuid4()
+    hashed = ph.hash(body.password)
+    with db(True, person["tenant"]) as c:
+        if not c.execute(
+            "insert into users(id,tenant_id,issuer,subject,name,secret,role,must_change) values(%s,%s,'local',%s,%s,%s,'teacher',true) on conflict (issuer,subject) do nothing",
+            (uid, person["tenant"], body.name.lower(), body.name, hashed),
+        ).rowcount:
+            fail(409, "That username is taken. Try another one.")
+        return c.execute(MEMBER + " where id=%s", (uid,)).fetchone()
+
+
+@app.delete("/api/members/{uid}")
+def drop_member(uid: str, person=_ADMIN):
+    if not data.is_id(uid):
+        fail(404, "Member unavailable.")
+    if uid == str(person["id"]):
+        fail(409, "To remove your own account, use Delete account.")
+    with db(True, person["tenant"]) as c:
+        remove_member(c, uid)
+    return {"queued": True}
 
 
 @app.get("/api/upload/space")

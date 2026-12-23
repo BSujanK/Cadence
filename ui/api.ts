@@ -120,8 +120,18 @@ export type Entry = {
   rate: number | null;
   span: number | null;
 };
-export type Session = { name: string | null; subjects: string[] };
-export type SignedIn = { name: string; recovery?: string };
+export type Session = {
+  name: string | null;
+  subjects: string[];
+  role?: "admin" | "teacher" | null;
+  change?: boolean;
+};
+export type SignedIn = {
+  name: string;
+  role: "admin" | "teacher";
+  change: boolean;
+  recovery?: string;
+};
 export const blank: Profile = {
   title: "",
   course: "",

@@ -36,6 +36,7 @@ import {
   ArrowRight,
   X,
   KeyRound,
+  Users,
 } from "lucide-react";
 import {
   api,
@@ -65,7 +66,7 @@ import {
   type Reply,
 } from "./api";
 import { LessonForm, FeedbackForm, Login, Modal, Pending } from "./forms";
-import { PasswordForm, RecoveryCode } from "./account";
+import { PasswordForm, RecoveryCode, Members } from "./account";
 import { Player } from "./Player";
 import { Transcript } from "./Transcript";
 
@@ -122,6 +123,7 @@ type Dialog =
   | "Account"
   | "Change password"
   | "Recovery code"
+  | "Members"
   | "Class check-in"
   | "Export lesson";
 const disconnected =
@@ -324,8 +326,9 @@ function App() {
     task(async () => {
       const s = await api<Session>("session");
       account(s);
-      const data = s.name ? await list() : [];
+      const data = s.name && !s.change ? await list() : [];
       await view(data?.find((x) => x.state === "ready")?.id || "example");
+      if (s.change) return open("Change password");
       const initial = new URLSearchParams(location.search).get("view");
       if (initial === "checkin") open("Class check-in");
       if (initial === "pulse") setTab("Class pulse");
@@ -437,11 +440,19 @@ function App() {
   async function enter({ recovery, ...s }: SignedIn, rotated: boolean) {
     identity.current++;
     account({ ...session, ...s });
+    if (s.change) return open("Change password");
     const items = await list();
     if (recovery) {
       showCode({ code: recovery, rotated });
       open("Recovery code");
     } else await arrive(items);
+  }
+  async function signedOut() {
+    identity.current++;
+    account({ ...session, name: null, role: null, change: false });
+    setEntries([]);
+    open();
+    await view("example");
   }
   async function arrive(items?: Entry[]) {
     if (intent) {
@@ -1516,7 +1527,7 @@ function App() {
               task(async () => {
                 showCode({ code: "", rotated: false });
                 open();
-                await arrive(entries);
+                await arrive(await list());
               })
             }
           />
@@ -1524,26 +1535,35 @@ function App() {
       case "Account":
         return (
           <div className="stack">
-            <h3>{session.name}</h3>
+            <h3 className="accountName">
+              {session.name}
+              <small>
+                {session.role === "admin" ? "Workspace admin" : "Teacher"}
+              </small>
+            </h3>
             <p>
               We sign you out after 12 hours. Your recordings stay on this
               computer until you remove them in Lessons. That won’t delete
               downloads or backups.
+              {session.role === "teacher" &&
+                " Your lessons are private to you: your workspace admin can’t open them."}
             </p>
             <button className="lineBtn" onClick={() => open("Change password")}>
               <KeyRound />
               Change password
             </button>
+            {session.role === "admin" && (
+              <button className="lineBtn" onClick={() => open("Members")}>
+                <Users />
+                Members
+              </button>
+            )}
             <button
               className="lineBtn"
               onClick={() =>
                 task(async () => {
                   await api("session", "DELETE");
-                  identity.current++;
-                  account({ ...session, name: null });
-                  setEntries([]);
-                  open();
-                  await view("example");
+                  await signedOut();
                 })
               }
             >
@@ -1555,15 +1575,35 @@ function App() {
       case "Change password":
         return (
           <PasswordForm
+            temporary={session.change}
+            leave={() =>
+              task(async () => {
+                await api("session", "DELETE");
+                await signedOut();
+              })
+            }
             submit={(current, password) =>
               task(async () => {
-                await api("account/password", "POST", { current, password });
+                const { recovery } = await api<{ recovery?: string }>(
+                  "account/password",
+                  "POST",
+                  { current, password },
+                );
+                const first = session.change;
+                account({ ...session, change: false });
+                if (recovery) {
+                  showCode({ code: recovery, rotated: false });
+                  return open("Recovery code");
+                }
                 open();
+                if (first) await arrive(await list());
                 notify("Password changed. We signed you out everywhere else.");
               })
             }
           />
         );
+      case "Members":
+        return <Members me={session.name ?? ""} run={task} />;
       case "New lesson":
       case "Class settings":
         return (
@@ -1857,7 +1897,10 @@ function App() {
         <Modal
           key={dialog}
           busy={busy}
-          locked={dialog === "Recovery code"}
+          locked={
+            dialog === "Recovery code" ||
+            (dialog === "Change password" && !!session.change)
+          }
           title={dialog}
           close={() => open()}
           cancel={

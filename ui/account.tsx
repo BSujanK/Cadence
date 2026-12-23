@@ -1,12 +1,17 @@
-import { useState } from "react";
-import { KeyRound, Copy, Download } from "lucide-react";
-import { save } from "./api";
+import { useEffect, useState } from "react";
+import { KeyRound, Copy, Download, UserPlus, UserMinus } from "lucide-react";
+import { api, save } from "./api";
 import "./account.css";
 
+type Run = (fn: () => Promise<void>) => void;
 export function PasswordForm({
   submit,
+  temporary,
+  leave,
 }: {
   submit: (current: string, password: string) => void;
+  temporary?: boolean;
+  leave: () => void;
 }) {
   const [error, show] = useState("");
   return (
@@ -21,9 +26,13 @@ export function PasswordForm({
         submit(String(f.get("current")), next);
       }}
     >
-      <p>When you change it, we sign you out on every other browser.</p>
+      <p>
+        {temporary
+          ? "Your workspace admin gave you a temporary password. Choose your own to continue."
+          : "When you change it, we sign you out on every other browser."}
+      </p>
       <label>
-        Current password
+        {temporary ? "Temporary password" : "Current password"}
         <input
           type="password"
           name="current"
@@ -60,6 +69,11 @@ export function PasswordForm({
         <KeyRound />
         Change password
       </button>
+      {temporary && (
+        <button type="button" className="text" onClick={leave}>
+          Sign out instead
+        </button>
+      )}
     </form>
   );
 }
@@ -131,6 +145,128 @@ export function RecoveryCode({
       >
         Continue
       </button>
+    </div>
+  );
+}
+type Member = {
+  id: string;
+  name: string;
+  role: "admin" | "teacher";
+  pending: boolean;
+};
+export function Members({ me, run }: { me: string; run: Run }) {
+  const [items, setItems] = useState<Member[]>([]),
+    [more, setMore] = useState(false),
+    [doomed, ask] = useState("");
+  async function load(offset = 0) {
+    const batch = await api<{ items: Member[]; more: boolean }>(
+      "members?offset=" + offset,
+    );
+    setItems((old) => (offset ? [...old, ...batch.items] : batch.items));
+    setMore(batch.more);
+  }
+  useEffect(() => {
+    run(() => load());
+  }, []);
+  return (
+    <div className="stack">
+      <p>
+        Each teacher signs in with their own username and sees only their own
+        lessons. As admin you can’t open their lessons, recordings or reports,
+        and they can’t open yours.
+      </p>
+      <ul className="members">
+        {items.map((m) => (
+          <li key={m.id}>
+            <span>
+              <b>{m.name}</b>
+              <small>
+                {m.role === "admin"
+                  ? "Admin" + (m.name === me ? " · you" : "")
+                  : m.pending
+                    ? "Teacher · hasn’t chosen a password yet"
+                    : "Teacher"}
+              </small>
+            </span>
+            {m.name !== me &&
+              (doomed === m.id ? (
+                <button
+                  className="danger lineBtn"
+                  onClick={() =>
+                    run(async () => {
+                      await api("members/" + m.id, "DELETE");
+                      ask("");
+                      await load();
+                    })
+                  }
+                >
+                  Delete {m.name} and their lessons
+                </button>
+              ) : (
+                <button className="lineBtn" onClick={() => ask(m.id)}>
+                  <UserMinus />
+                  Remove
+                </button>
+              ))}
+          </li>
+        ))}
+      </ul>
+      {more && (
+        <button className="text" onClick={() => run(() => load(items.length))}>
+          More members
+        </button>
+      )}
+      <form
+        className="addMember"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const form = e.currentTarget;
+          const f = new FormData(form);
+          run(async () => {
+            await api("members", "POST", {
+              name: String(f.get("name")),
+              password: String(f.get("password")),
+            });
+            form.reset();
+            await load();
+          });
+        }}
+      >
+        <h3>Add a teacher</h3>
+        <div className="cols">
+          <label>
+            Username
+            <input
+              name="name"
+              autoComplete="off"
+              pattern="[a-zA-Z0-9_.\-]{2,40}"
+              minLength={2}
+              maxLength={40}
+              required
+            />
+          </label>
+          <label>
+            Temporary password
+            <input
+              name="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="12 characters or more"
+              minLength={12}
+              maxLength={128}
+              required
+            />
+          </label>
+        </div>
+        <p>
+          Give them both in person. They choose their own password the first
+          time they sign in.
+        </p>
+        <button className="primary">
+          <UserPlus />
+          Add teacher
+        </button>
+      </form>
     </div>
   );
 }

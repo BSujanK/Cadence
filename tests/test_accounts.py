@@ -3,8 +3,9 @@ import secrets
 
 from fastapi.testclient import TestClient
 
-from service import main
+from service import data, main
 from tests.test_studio import client as client  # noqa: PLC0414 - expose the shared pytest fixture
+from tests.test_studio import insert, play
 
 
 def browser():
@@ -142,3 +143,173 @@ def test_recovery_guesses_are_throttled_like_sign_in(client):
         assert recover(browser(), "uma", "AAAA-AAAA-AAAA-AAAA-AAAA").status_code == 401
     assert recover(browser(), "uma", code).status_code == 429
     assert signin(browser(), "uma", "uma" * 5) == 429
+
+
+def add_teacher(c, name="teach", password="temporary pass 1"):
+    r = c.post("/api/members", json={"name": name, "password": password})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def first_sign_in(
+    name="teach", temporary="temporary pass 1", password="my own password"
+):
+    c = browser()
+    r = c.post("/api/session", json={"name": name, "password": temporary})
+    assert r.status_code == 200 and r.json()["change"] is True
+    changed = c.post(
+        "/api/account/password", json={"current": temporary, "password": password}
+    )
+    assert changed.status_code == 200
+    return c, changed.json()
+
+
+def account(name):
+    with data.db() as conn:
+        return conn.execute(
+            "select id,tenant from cadence_local_user(%s)", (name,)
+        ).fetchone()
+
+
+def test_admin_adds_a_teacher_who_must_change_the_temporary_password(client):
+    signup(client)
+    member = add_teacher(client)
+    assert (member["name"], member["role"], member["pending"]) == (
+        "teach",
+        "teacher",
+        True,
+    )
+    teacher = browser()
+    r = teacher.post(
+        "/api/session", json={"name": "teach", "password": "temporary pass 1"}
+    )
+    assert r.json() == {"name": "teach", "role": "teacher", "change": True}
+    assert teacher.get("/api/session").json()["change"] is True
+    blocked = teacher.get("/api/lessons")
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"] == "Choose a new password first."
+    same = teacher.post(
+        "/api/account/password",
+        json={"current": "temporary pass 1", "password": "temporary pass 1"},
+    )
+    assert same.status_code == 422
+    changed = teacher.post(
+        "/api/account/password",
+        json={"current": "temporary pass 1", "password": "my own password"},
+    )
+    assert changed.status_code == 200 and "recovery" in changed.json()
+    assert teacher.get("/api/lessons").status_code == 200
+    assert signin(browser(), "teach", "temporary pass 1") == 401
+    listed = client.get("/api/members").json()["items"]
+    assert [(m["name"], m["role"], m["pending"]) for m in listed][1] == (
+        "teach",
+        "teacher",
+        False,
+    )
+
+
+def test_a_second_password_change_keeps_the_recovery_code(client):
+    signup(client)
+    add_teacher(client)
+    teacher, first = first_sign_in()
+    again = teacher.post(
+        "/api/account/password",
+        json={"current": "my own password", "password": "another password"},
+    )
+    assert again.json() == {}
+    assert recover(browser(), "teach", first["recovery"]).status_code == 200
+
+
+def test_member_names_are_unique_across_workspaces(client):
+    signup(client, "taken-by-admin")
+    r = client.post(
+        "/api/members", json={"name": "Taken-By-Admin", "password": "temporary pass 1"}
+    )
+    assert r.status_code == 409
+
+
+def test_teacher_cannot_call_admin_endpoints(client):
+    signup(client)
+    member = add_teacher(client)
+    teacher, _ = first_sign_in()
+    calls = [
+        ("GET", "/api/members", {}),
+        ("POST", "/api/members", {"json": {"name": "sneak", "password": "x" * 12}}),
+        ("DELETE", "/api/members/" + member["id"], {}),
+    ]
+    for method, url, extra in calls:
+        r = teacher.request(method, url, **extra)
+        assert r.status_code == 403, (method, url, r.status_code)
+        assert r.json()["detail"] == "Only the workspace admin can do this."
+    assert signin(browser(), "sneak", "x" * 12) == 401
+
+
+def test_admin_cannot_open_a_teachers_lessons(client):
+    signup(client)
+    add_teacher(client)
+    teacher, _ = first_sign_in()
+    uid = insert(teacher, account("teach"))
+    assert teacher.get("/api/lesson/" + uid).status_code == 200
+    assert client.get("/api/lessons").json()["items"] == []
+    for path in ("/api/lesson/", "/api/video/"):
+        assert client.get(path + uid).status_code == 404
+    assert client.delete("/api/lesson/" + uid).status_code == 404
+
+
+def test_removing_a_member_signs_them_out_and_deletes_their_data(client, admin):
+    signup(client)
+    member = add_teacher(client)
+    teacher, _ = first_sign_in()
+    owner = account("teach")
+    uid = insert(teacher, owner)
+    assert client.delete("/api/members/" + member["id"]).json() == {"queued": True}
+    assert teacher.get("/api/session").json()["name"] is None
+    assert signin(browser(), "teach", "my own password") == 401
+    assert "teach" not in [
+        m["name"] for m in client.get("/api/members").json()["items"]
+    ]
+    for _ in range(3):
+        data.sweep()
+    assert not admin.execute("select 1 from lessons where id=%s", (uid,)).fetchone()
+    assert not admin.execute("select 1 from users where subject='teach'").fetchone()
+    assert data.store.size(play(uid, owner)) is None
+    add_teacher(client)
+
+
+def test_sweeper_deletes_a_lesson_written_after_its_owner_was_removed(client, admin):
+    signup(client)
+    member = add_teacher(client)
+    teacher, _ = first_sign_in()
+    owner = account("teach")
+    client.delete("/api/members/" + member["id"])
+    late = insert(teacher, owner)
+    admin.execute(
+        "insert into jobs(tenant_id,lesson_id,kind) values(%s,%s,'analyze')",
+        (owner["tenant"], late),
+    )
+    for _ in range(3):
+        data.sweep()
+    assert not admin.execute("select 1 from lessons where id=%s", (late,)).fetchone()
+    assert not admin.execute("select 1 from users where subject='teach'").fetchone()
+
+
+def test_admin_cannot_remove_themselves_as_a_member(client):
+    signup(client)
+    me = client.get("/api/members").json()["items"][0]
+    r = client.delete("/api/members/" + me["id"])
+    assert r.status_code == 409
+
+
+def test_other_workspace_cannot_list_or_remove_members(client, admin):
+    signup(client)
+    member = add_teacher(client)
+    intruder = browser()
+    signup(intruder)
+    assert [m["role"] for m in intruder.get("/api/members").json()["items"]] == [
+        "admin"
+    ]
+    r = intruder.delete("/api/members/" + member["id"])
+    assert r.status_code == 404
+    assert admin.execute(
+        "select state from users where id=%s", (member["id"],)
+    ).fetchone() == {"state": "active"}
