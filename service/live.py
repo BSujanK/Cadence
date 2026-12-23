@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
+from .coach import glossary
 from .data import db, is_id, now
 from .text import ROOT, sentiment
 
@@ -133,7 +134,7 @@ def valid(room, c):
         and room.expires > now()
         and c.execute(
             """select 1 from lessons l join sessions s on s.user_id=l.owner_id
-        where l.id=%s and l.owner_id=%s and l.state='ready' and s.digest=%s and s.expires>now()""",
+        where l.id=%s and l.owner_id=%s and l.state in ('ready','planned') and s.digest=%s and s.expires>now()""",
             (room.uid, room.owner, room.login),
         ).fetchone()
     )
@@ -352,7 +353,7 @@ def start(owner, login, uid, ip, rev, schema):
         with db(tenant=owner["tenant"]) as c:
             row = c.execute(
                 """select l.*,extract(epoch from s.expires)::bigint expires from lessons l join sessions s on l.owner_id=s.user_id
-            where l.id=%s and l.owner_id=%s and l.state='ready' and s.digest=%s and s.expires>now()""",
+            where l.id=%s and l.owner_id=%s and l.state in ('ready','planned') and s.digest=%s and s.expires>now()""",
                 (uid, owner["id"], login),
             ).fetchone()
             if not row:
@@ -361,7 +362,12 @@ def start(owner, login, uid, ip, rev, schema):
                 raise HTTPException(409, "Reopen the updated lesson first.")
             p = row["profile"]
             info = {k: p[k] for k in ("title", "question", "choices")}
-            info["terms"] = [t["term"] for t in row["report"]["terms"]]
+            # A lesson without a recording has no report yet; offer the words the teacher typed.
+            info["terms"] = (
+                [t["term"] for t in row["report"]["terms"]]
+                if row["report"]
+                else list(glossary(p["glossary"]))
+            )
             sent = c.execute(
                 "select count(*) n from replies where lesson_id=%s", (uid,)
             ).fetchone()["n"]

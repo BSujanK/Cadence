@@ -133,6 +133,16 @@
   width: 14px;
   height: 14px;
 }
+.notConflict {
+  margin-left: 8px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.ruledOut {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--sub);
+}
 .strengthTip {
   max-width: 280px;
   padding: 12px 14px;

@@ -83,14 +83,20 @@ def nonzero(a):
     return [v for v in a if v > 0]
 
 
+def glossary(text):
+    """The teacher's "term = meaning" lines."""
+    terms = {}
+    for entry in text.splitlines():
+        term, _, meaning = entry.partition("=")
+        if term.strip():
+            terms[term.strip().lower()] = meaning.strip()
+    return terms
+
+
 def enrich(d, profile):
     lines = d["segments"]
     subject = profile["subject"]
-    custom = {}
-    for entry in profile["glossary"].splitlines():
-        term, _, meaning = entry.partition("=")
-        if term.strip():
-            custom[term.strip().lower()] = meaning.strip()
+    custom = glossary(profile["glossary"])
     vocab = {**LEXICON.get(subject, {}), **custom}
     whole = " ".join(s["text"] for s in lines)
     candidates = Counter(

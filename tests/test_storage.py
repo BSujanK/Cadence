@@ -97,6 +97,8 @@ def studio(clean, tmp_path, monkeypatch):
     monkeypatch.setattr(data, "HOME", tmp_path)
     monkeypatch.setattr(data, "worker", lambda stop: stop.wait())
     monkeypatch.setattr(main, "PART", 16)
+    # VIDEO is only a container header. test_lesson_flow covers the check of real media.
+    monkeypatch.setattr(main, "measure", lambda path: 42.0)
     main.attempts.clear()
     main.failures.clear()
     with TestClient(main.app, headers={"X-Cadence": "studio"}) as c:

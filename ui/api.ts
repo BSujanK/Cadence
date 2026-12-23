@@ -22,6 +22,9 @@ export type Segment = {
   gap: number;
   rate: number;
   question: boolean;
+  // Each heard word as start, end, text and how sure the recogniser was.
+  words?: [number, number, string, number][];
+  edited?: boolean;
 };
 export type Term = {
   term: string;
@@ -104,6 +107,12 @@ export type Lesson = {
   replies: Reply[];
   votes: Record<string, number>;
 };
+export type Setup = {
+  id: string;
+  rev: number;
+  profile: Profile;
+  replies: Reply[];
+};
 export type Entry = {
   id: string;
   created: number;
@@ -111,6 +120,7 @@ export type Entry = {
   stage: string;
   progress: number;
   state: string;
+  retryable: boolean;
   duration: number;
   replies: number;
   attempts: number;
@@ -133,6 +143,7 @@ export type SignedIn = {
   change: boolean;
   recovery?: string;
 };
+export type Imported = { notes: string; glossary: string[]; cut: boolean };
 export const blank: Profile = {
   title: "",
   course: "",
@@ -170,20 +181,6 @@ export function timeLeft(duration: number, progress: number) {
   }
   const minutes = Math.ceil((duration * realTimeFactor * (1 - done)) / 60);
   return minutes > 1 ? "about " + minutes + " minutes" : "about a minute";
-}
-export function mediaLength(file: File) {
-  return new Promise<number>((resolve) => {
-    const video = document.createElement("video");
-    const url = URL.createObjectURL(file);
-    const finish = () => {
-      URL.revokeObjectURL(url);
-      resolve(Number.isFinite(video.duration) ? video.duration : 0);
-    };
-    video.preload = "metadata";
-    video.onloadedmetadata = finish;
-    video.onerror = finish;
-    video.src = url;
-  });
 }
 export function pitchLevel(hz: number, usual: number) {
   const semitones = 12 * Math.log2(hz / usual);

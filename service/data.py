@@ -22,6 +22,7 @@ from psycopg_pool import ConnectionPool
 
 from . import queue, storage
 from .coach import enrich
+from .failures import Failure, message
 from .text import ROOT
 
 HOME = Path(os.environ.get("CADENCE_HOME", ROOT / "state")).resolve()
@@ -135,6 +136,18 @@ def sweep():
             log.warning("delete_pending")
 
 
+@contextmanager
+def scratch_folder():
+    """A folder under HOME for media in transit, which init() also removes after a crash."""
+    path = HOME / uuid.uuid4().hex
+    path.mkdir()
+    (path / ".cadence").touch()
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def terminate(proc):
     # Killing only the analysis process leaves its ffmpeg child running on Windows.
     if sys.platform == "win32":
@@ -193,6 +206,14 @@ def heartbeat(job, done):
                     return
         except OperationalError:
             log.warning("renew_deferred")
+
+
+def reported(home):
+    """The reason the analysis process left behind, if it lived long enough to write one."""
+    try:
+        return Failure(**json.loads((home / "failure").read_text(encoding="utf8")))
+    except FileNotFoundError:
+        return Failure()
 
 
 def process(job, stop):
@@ -277,7 +298,7 @@ def process(job, stop):
                                 )
                         last = current
             if proc.returncode:
-                raise RuntimeError()
+                raise reported(home)
             result = json.loads((home / "result.tmp").read_text(encoding="utf8"))
             play, output = prefix + "play.mp4", prefix + "stages/analyze.json"
             if not holding(job):
@@ -321,16 +342,27 @@ def process(job, stop):
             len(report["alerts"]),
         )
     except Exception as e:  # noqa: BLE001 - persist failure without leaking recording details
-        log.warning("analysis_error type=%s", type(e).__name__)
+        if isinstance(e, Failure):
+            failure = e
+        else:
+            failure = Failure("timeout" if isinstance(e, TimeoutError) else "unknown")
+        log.warning(
+            "analysis_error type=%s reason=%s", type(e).__name__, failure.reason
+        )
         for tries in range(3):
             try:
                 with db(True, tenant) as c:
                     if queue.hold(c, job):
                         c.execute(
-                            "update lessons set state='failed',stage=%s where id=%s and state='running'",
-                            (queue.FAILED, uid),
+                            "update lessons set state='failed',stage=%s,failure=%s where id=%s and state='running'",
+                            (message(failure), failure.reason, uid),
                         )
-                        queue.finish(c, job, "failed", type(e).__name__)
+                        queue.finish(
+                            c,
+                            job,
+                            "failed",
+                            e.reason if isinstance(e, Failure) else type(e).__name__,
+                        )
                 break
             except OperationalError:
                 if tries == 2:

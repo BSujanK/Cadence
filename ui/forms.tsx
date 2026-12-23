@@ -12,8 +12,11 @@ import {
   type Session,
   type Entry,
   type Lesson,
+  type Setup,
+  type Imported,
   feelings,
   blank,
+  api,
 } from "./api";
 export function Modal({
   title,
@@ -164,23 +167,71 @@ export function Login({
     </form>
   );
 }
+const termOf = (line: string) => line.split("=")[0].trim().toLowerCase();
+// Adds what an import found without replacing anything the teacher wrote.
+function merge(p: Profile, found: Imported, append: boolean) {
+  const lines = p.glossary.trim() ? p.glossary.trimEnd().split("\n") : [];
+  const known = new Set(lines.map(termOf));
+  for (const line of found.glossary) {
+    if (known.has(termOf(line))) continue;
+    if (lines.length >= 80 || [...lines, line].join("\n").length > 8000) break;
+    lines.push(line);
+    known.add(termOf(line));
+  }
+  const notes = append
+    ? [p.notes.trim(), found.notes].filter(Boolean).join("\n").slice(0, 16000)
+    : p.notes;
+  return { glossary: lines.join("\n"), notes };
+}
 export function LessonForm({
   d,
+  start,
   session,
   entries,
   submit,
+  plan,
 }: {
   d?: Lesson;
+  start?: Setup;
   session: Session;
   entries: Entry[];
   submit: (p: Profile, file?: File) => void;
+  plan: (p: Profile) => void;
 }) {
-  const [p, set] = useState<Profile>(d?.profile || blank),
+  const [p, set] = useState<Profile>(d?.profile || start?.profile || blank),
+    [checkin, setCheckin] = useState(false),
     [file, select] = useState<File>(),
     [drag, over] = useState(false),
     [error, show] = useState("");
+  const [imported, report] = useState(""),
+    [reading, read] = useState(false);
   const change = (k: keyof Profile, v: string | number | string[]) =>
     set((old) => ({ ...old, [k]: v }));
+  // A file adds its text to the notes; pasted notes are already there.
+  async function importNotes(source: Blob, name: string, append: boolean) {
+    const body = new FormData();
+    body.append("file", source, name);
+    read(true);
+    report("");
+    try {
+      const found = await api<Imported>("notes", "POST", body);
+      set((old) => ({ ...old, ...merge(old, found, append) }));
+      const count = found.glossary.length;
+      report(
+        (count
+          ? "We found " +
+            count +
+            (count === 1 ? " word" : " words") +
+            " with a meaning. Check them before you save."
+          : "We found no “term = meaning” lines in these notes.") +
+          (found.cut ? " The notes were long, so we left some out." : ""),
+      );
+    } catch (error) {
+      report((error as Error).message);
+    } finally {
+      read(false);
+    }
+  }
   function pick(f?: File) {
     if (!f) return;
     select(f);
@@ -222,11 +273,13 @@ export function LessonForm({
       )}
     </label>
   );
+  const recording = !d && !checkin,
+    answered = (d ?? start)?.replies.length;
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (!d && !file) return show("Choose a recording first.");
+        if (recording && !file) return show("Choose a recording first.");
         if (file && file.size > 2147483648)
           return show("Choose a video below 2 GB.");
         if (
@@ -235,18 +288,43 @@ export function LessonForm({
             .size !== 3
         )
           return show("Enter three different answers.");
-        submit(
-          {
-            ...p,
-            checkTerm: p.question ? (p.checkTerm || "").trim() : "",
-            choices: p.question ? p.choices : [],
-            correct: p.question ? p.correct : 0,
-          },
-          file,
-        );
+        const profile = {
+          ...p,
+          checkTerm: p.question ? (p.checkTerm || "").trim() : "",
+          choices: p.question ? p.choices : [],
+          correct: p.question ? p.correct : 0,
+        };
+        if (checkin) plan(profile);
+        else submit(profile, file);
       }}
     >
-      {!d && (
+      {!d && !start && (
+        <div className="strip">
+          <button
+            type="button"
+            className={checkin ? "" : "on"}
+            aria-pressed={!checkin}
+            onClick={() => setCheckin(false)}
+          >
+            Add a recording
+          </button>
+          <button
+            type="button"
+            className={checkin ? "on" : ""}
+            aria-pressed={checkin}
+            onClick={() => setCheckin(true)}
+          >
+            Check-in first
+          </button>
+        </div>
+      )}
+      {checkin && (
+        <p>
+          Start a check-in with your class before there is a recording. We’ll
+          keep the replies and analyze the recording when you add it.
+        </p>
+      )}
+      {recording && (
         <>
           <label
             className={"drop " + (drag ? "drag" : "")}
@@ -278,7 +356,7 @@ export function LessonForm({
               onChange={(e) => pick(e.target.files?.[0])}
             />
           </label>
-          {entries.length > 0 && (
+          {!start && entries.length > 0 && (
             <label>
               Reuse a class profile
               <select
@@ -311,18 +389,23 @@ export function LessonForm({
       <div className="cols">
         <label>
           Subject
-          <select
+          <input
+            required
+            list="subjects"
+            maxLength={60}
             value={p.subject}
             onChange={(e) => change("subject", e.target.value)}
-          >
+          />
+          <datalist id="subjects">
             {session.subjects.map((s) => (
-              <option key={s}>{s}</option>
+              <option key={s} value={s} />
             ))}
-          </select>
+          </datalist>
+          <small>Clear the box to see our list, or type your own.</small>
         </label>
         {field("course", "Class or course", "Grade 9 · Section A", 80)}
       </div>
-      {!d && (
+      {recording && (
         <label>
           Where are you in the video?
           <select
@@ -346,6 +429,21 @@ export function LessonForm({
           Class vocabulary & materials <ChevronDown />
         </summary>
         <div className="stack">
+          <label>
+            Import lesson notes
+            <input
+              type="file"
+              accept=".txt,.md,.docx,.pdf"
+              disabled={reading}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void importNotes(f, f.name, true);
+                e.target.value = "";
+              }}
+            />
+            <small>Text, Markdown, Word or PDF, up to 5 MB.</small>
+          </label>
+          <p role="status">{reading ? "Reading your notes…" : imported}</p>
           {field(
             "glossary",
             "Words and meanings · one per line",
@@ -373,14 +471,28 @@ export function LessonForm({
             16000,
             true,
           )}
+          <button
+            type="button"
+            className="lineBtn"
+            disabled={reading || !p.notes.trim()}
+            onClick={() =>
+              void importNotes(new Blob([p.notes]), "notes.txt", false)
+            }
+          >
+            Find words and meanings in these notes
+          </button>
         </div>
       </details>
       <details open={!!p.question}>
         <summary>
           Learning check <ChevronDown />
         </summary>
-        {d?.replies.length ? (
-          <p>Clear the replies before changing your question.</p>
+        {answered ? (
+          <p>
+            {d
+              ? "Clear the replies before changing your question."
+              : "Students have already replied, so the question stays as it is."}
+          </p>
         ) : (
           <div className="stack">
             {field(
@@ -433,7 +545,7 @@ export function LessonForm({
           </div>
         )}
       </details>
-      {!d && (
+      {recording && (
         <label className="check">
           <input type="checkbox" required />
           {session.consent}
@@ -441,7 +553,11 @@ export function LessonForm({
       )}
       {error && <p role="alert">{error}</p>}
       <button className="primary">
-        {d ? "Save and refresh coaching" : "Analyze lesson"}
+        {d
+          ? "Save and refresh coaching"
+          : checkin
+            ? "Create check-in"
+            : "Analyze lesson"}
       </button>
     </form>
   );

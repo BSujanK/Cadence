@@ -9,9 +9,27 @@ export type Passage = {
   keywords: string[];
   rate: number;
   gap: number;
+  unsure: Span[];
 };
+export type Span = [from: number, to: number];
 export type Filter = "All" | "Key words" | "Questions";
 export const filters: Filter[] = ["All", "Key words", "Questions"];
+
+// Where in a segment's text the recogniser was not sure of what it heard.
+function unsure({ text, verify, edited, words = [] }: Segment): Span[] {
+  if (!verify || edited) return [];
+  const line = text.trim();
+  const spans: Span[] = [];
+  let from = 0;
+  for (const [, , word, probability] of words) {
+    const at = line.indexOf(word.trim(), from);
+    if (at < 0) continue;
+    from = at + word.trim().length;
+    if (probability < 0.4) spans.push([at, from]);
+  }
+  // A line can be doubted as a whole without any one word standing out.
+  return spans.length ? spans : [[0, line.length]];
+}
 
 // Keep recognition boundaries for captions, edits and timing. Only merge the reading view.
 export function passages({
@@ -31,6 +49,10 @@ export function passages({
     ) {
       last.ids.push(i);
       last.end = s.end;
+      const shift = last.text.length + 1;
+      last.unsure.push(
+        ...unsure(s).map(([a, b]): Span => [a + shift, b + shift]),
+      );
       last.text += " " + s.text.trim();
       last.question ||= s.question;
       last.gap = s.gap;
@@ -48,6 +70,7 @@ export function passages({
         keywords: [],
         rate: s.rate,
         gap: s.gap,
+        unsure: unsure(s),
       });
     }
   }
