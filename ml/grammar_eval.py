@@ -15,7 +15,7 @@ look at data neither the threshold choice nor an earlier report used.
 --set scores a hand-labelled AMI set: "ok" sentences with their corrupted copies, and sentences that already
 contain an error (the labelled fix is the sentence to restore), reported separately and together.
   ... --model <dir>   scores the tagger in <dir> (tagger_quantized.onnx, tokenizer.json, config.json) in place of
-weights/tagger, through the same language.grammatical code.
+weights/tagger, through the same language.grammatical code; --edit <threshold> replaces language.EDIT.
 """
 
 import hashlib
@@ -40,6 +40,8 @@ if "--model" in sys.argv:
     _loaded = (_tok, ort.InferenceSession(str(_dir / "tagger_quantized.onnx"), providers=["CPUExecutionProvider"]),
                _labels, np.array([i > 0 and n not in language.OFF for i, n in enumerate(_labels)]))
     language.tagger = lambda: _loaded
+if "--edit" in sys.argv:
+    language.EDIT = float(sys.argv[sys.argv.index("--edit") + 1])
 
 SYMBOLS = re.compile(r"[={}<>]|https?://")
 
