@@ -502,7 +502,9 @@ function App() {
   function coaching() {
     const tips = rCards();
     function rCards() {
-      return d.cards.filter((c) => filter === "All" || c.kind === filter);
+      return d.cards.filter(
+        (c) => filter === "All" || (c.kinds ?? [c.kind]).includes(filter),
+      );
     }
     const first = d.cards.filter((c, i) => c.top ?? i < 5);
     const shown = filter === "All" && !allTips ? first : tips;
