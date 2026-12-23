@@ -231,18 +231,11 @@ import onnxruntime as ort
 from onnxruntime.quantization import QuantType, quantize_dynamic
 
 
-def export(m, t, folder, pair):
-    os.makedirs(folder, exist_ok=True)
-    m = m.cpu().float().eval()
-    t.save_pretrained(folder)
-    m.config.save_pretrained(folder)
-    dummy = t("This is a test.", "It is.", return_tensors="pt") if pair else t("This is a test.", return_tensors="pt")
-    torch.onnx.export(m, (dummy["input_ids"], dummy["attention_mask"]), folder + "model.onnx",
-                      input_names=["input_ids", "attention_mask"], output_names=["logits"],
-                      dynamic_axes={k: {0: "batch", 1: "seq"} for k in ["input_ids", "attention_mask", "logits"]},
-                      opset_version=17, dynamo=False)
-    quantize_dynamic(folder + "model.onnx", folder + "model_quantized.onnx", weight_type=QuantType.QInt8,
-                     per_channel=True, reduce_range=True)
+# DeBERTa loses accuracy under int8 (smoke: 87% agreement with fp16 GPU), so three dynamic-quantisation settings
+# are compared with the fp32 export on validation and the closest one ships.
+VARIANTS = {"per_channel_reduce_range": {"per_channel": True, "reduce_range": True},
+            "per_channel": {"per_channel": True, "reduce_range": False},
+            "matmul_only_per_channel": {"per_channel": True, "reduce_range": False, "op_types_to_quantize": ["MatMul"]}}
 
 
 def onnx_logits(path, t, firsts, seconds=None):
@@ -256,23 +249,47 @@ def onnx_logits(path, t, firsts, seconds=None):
     return np.array(out)
 
 
-export(model, tok, OUT + "finetuned/", pair=False)
-fp32 = onnx_logits(OUT + "finetuned/model.onnx", tok, texts).argmax(1)
-int8 = onnx_logits(OUT + "finetuned/model_quantized.onnx", tok, texts).argmax(1)
-report["onnx_fine_tuned"] = {"fp32_val_macro_f1": round(macro_f1(fp32)[0], 4),
-                             "int8_val_macro_f1": round(macro_f1(int8)[0], 4),
-                             "int8_vs_fp32_agreement": round(float((fp32 == int8).mean()), 4),
-                             "int8_bytes": os.path.getsize(OUT + "finetuned/model_quantized.onnx")}
-os.remove(OUT + "finetuned/model.onnx")
-export(zs, zs_tok, OUT + "zeroshot/", pair=True)
+def export(m, t, folder, pair, predict_onnx):
+    os.makedirs(folder, exist_ok=True)
+    m = m.cpu().float().eval()
+    t.save_pretrained(folder)
+    m.config.save_pretrained(folder)
+    dummy = t("This is a test.", "It is.", return_tensors="pt") if pair else t("This is a test.", return_tensors="pt")
+    torch.onnx.export(m, (dummy["input_ids"], dummy["attention_mask"]), folder + "model.onnx",
+                      input_names=["input_ids", "attention_mask"], output_names=["logits"],
+                      dynamic_axes={k: {0: "batch", 1: "seq"} for k in ["input_ids", "attention_mask", "logits"]},
+                      opset_version=17, dynamo=False)
+    ref = predict_onnx(folder + "model.onnx")
+    result = {"fp32": {"val_macro_f1": round(macro_f1(ref)[0], 4)}}
+    best = None
+    for name, kw in VARIANTS.items():
+        path = folder + name + ".onnx"
+        quantize_dynamic(folder + "model.onnx", path, weight_type=QuantType.QInt8, **kw)
+        pred = predict_onnx(path)
+        r = {"val_macro_f1": round(macro_f1(pred)[0], 4), "agreement_with_fp32": round(float((pred == ref).mean()), 4),
+             "bytes": os.path.getsize(path)}
+        result[name] = r
+        print(folder, name, json.dumps(r), flush=True)
+        if best is None or (r["agreement_with_fp32"], r["val_macro_f1"]) > best[0]:
+            best = ((r["agreement_with_fp32"], r["val_macro_f1"]), name)
+    os.replace(folder + best[1] + ".onnx", folder + "model_quantized.onnx")
+    for name in VARIANTS:
+        if os.path.exists(folder + name + ".onnx"):
+            os.remove(folder + name + ".onnx")
+    os.remove(folder + "model.onnx")
+    result["chosen"] = best[1]
+    return result
+
+
+report["onnx_fine_tuned"] = export(model, tok, OUT + "finetuned/", False,
+                                   lambda path: onnx_logits(path, tok, texts).argmax(1))
+save()
 hyp = HYPOTHESES[zs_best[1]]
 firsts = [t for t in texts for _ in ORDER]
 seconds = [hyp[label] for _ in texts for label in ORDER]
-q = onnx_logits(OUT + "zeroshot/model_quantized.onnx", zs_tok, firsts, seconds)[:, ENTAIL].reshape(len(texts), 3)
-report["onnx_zero_shot"] = {"int8_val_macro_f1": round(macro_f1(q.argmax(1))[0], 4),
-                            "int8_vs_gpu_agreement": round(float((q.argmax(1) == zs_best[2].argmax(1)).mean()), 4),
-                            "int8_bytes": os.path.getsize(OUT + "zeroshot/model_quantized.onnx")}
-os.remove(OUT + "zeroshot/model.onnx")
+report["onnx_zero_shot"] = export(
+    zs, zs_tok, OUT + "zeroshot/", True,
+    lambda path: onnx_logits(path, zs_tok, firsts, seconds)[:, ENTAIL].reshape(len(texts), 3).argmax(1))
 report["validation_rows"] = [{"id": c["id"], "gold": c["label"], "fine_tuned": ft_prob[i].round(4).tolist(),
                               "zero_shot": zs_best[2][i].round(4).tolist()} for i, c in enumerate(VALID)]
 report["total_seconds"] = round(time.time() - START)

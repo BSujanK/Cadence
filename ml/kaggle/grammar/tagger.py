@@ -59,6 +59,10 @@ LABELS = ["KEEP"] + ["TO_" + w for w in CLOSED] + ["ADD_S", "ADD_ES", "DROP_S", 
 L2I = {k: i for i, k in enumerate(LABELS)}
 OFF = {"TO_this", "TO_these", "TO_that", "TO_those"}
 ON = np.array([i > 0 and n not in OFF for i, n in enumerate(LABELS)])
+# Dynamic int8 settings compared against the fp32 export on validation; the closest one ships.
+VARIANTS = {"per_channel_reduce_range": {"per_channel": True, "reduce_range": True},
+            "per_channel": {"per_channel": True, "reduce_range": False},
+            "matmul_only_per_channel": {"per_channel": True, "reduce_range": False, "op_types_to_quantize": ["MatMul"]}}
 GROUPS = [{"am", "is", "are"}, {"was", "were"}, {"has", "have"}, {"do", "does"}, {"a", "an"},
           {"this", "these"}, {"that", "those"}]
 PREPOSITIONS = ["in", "on", "at", "to", "for", "of", "with", "from", "about", "by", "into", "over"]
@@ -359,17 +363,29 @@ for name, short, lr in STUDENTS:
                       opset_version=17, dynamo=False)
     from onnxruntime.quantization import QuantType, quantize_dynamic
 
-    quantize_dynamic(D + "tagger.onnx", D + "tagger_quantized.onnx", weight_type=QuantType.QInt8, per_channel=True,
-                     reduce_range=True)
-    fp32, int8 = onnx_edits(D + "tagger.onnx", tk), onnx_edits(D + "tagger_quantized.onnx", tk)
-    same = sum(apply(t, a, 0.7) == apply(t, b, 0.7) for (_, t, _), a, b in zip(items, fp32, int8))
-    rep["onnx"] = {"fp32_validation": score(fp32), "int8_validation": score(int8),
-                   "int8_vs_fp32_same_output_at_0.7": f"{same}/{len(items)}",
-                   "int8_bytes": os.path.getsize(D + "tagger_quantized.onnx")}
+    fp32 = onnx_edits(D + "tagger.onnx", tk)
+    rep["onnx"] = {"fp32_validation": score(fp32), "int8": {}}
+    best = None
+    for variant, kw in VARIANTS.items():
+        path = D + variant + ".onnx"
+        quantize_dynamic(D + "tagger.onnx", path, weight_type=QuantType.QInt8, **kw)
+        int8 = onnx_edits(path, tk)
+        same = sum(apply(t, a, 0.7) == apply(t, b, 0.7) for (_, t, _), a, b in zip(items, fp32, int8))
+        val = score(int8)
+        rep["onnx"]["int8"][variant] = {"validation": val, "same_output_as_fp32_at_0.7": f"{same}/{len(items)}",
+                                        "bytes": os.path.getsize(path)}
+        if best is None or (same, val[0.7]["net"]) > best[0]:
+            best = ((same, val[0.7]["net"]), variant)
+    os.replace(D + best[1] + ".onnx", D + "tagger_quantized.onnx")
+    for variant in VARIANTS:
+        if os.path.exists(D + variant + ".onnx"):
+            os.remove(D + variant + ".onnx")
+    rep["onnx"]["chosen"] = best[1]
     os.remove(D + "tagger.onnx")
     print(short, "onnx", json.dumps(rep["onnx"]), flush=True)
     save(D + "report.json", rep)
-    report["students"][short] = {"chosen_epoch": rep["chosen_epoch"], "int8": rep["onnx"]["int8_validation"][0.7]}
+    report["students"][short] = {"chosen_epoch": rep["chosen_epoch"], "quantisation": best[1],
+                                 "int8_at_0.7": rep["onnx"]["int8"][best[1]]["validation"][0.7]}
     del model, opt
     torch.cuda.empty_cache()
 report["total_seconds"] = round(time.time() - START)
