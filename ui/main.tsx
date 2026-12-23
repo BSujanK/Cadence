@@ -51,6 +51,8 @@ import {
   ticket,
   feelings,
   pct,
+  timeLeft,
+  mediaLength,
   type Lesson,
   type Profile,
   type Tip,
@@ -178,6 +180,8 @@ function App() {
     [menu, toggle] = useState(false);
   const [intent, want] = useState<Dialog | Page>();
   const [openReplies, preferReplies] = useState(false);
+  const [alerts, setAlerts] = useState(() => window.Notification?.permission);
+  const working = useRef(new Set<string>());
   const player = useRef<HTMLVideoElement>(null),
     action = useRef(false),
     sending = useRef<AbortController | null>(null),
@@ -342,6 +346,28 @@ function App() {
       clearTimeout(timer);
     };
   }, [entries, pending, session.name]);
+  const processing =
+    entries.find((x) => x.state === "running") ??
+    entries.find((x) => x.state === "queued");
+  useEffect(() => {
+    if (!processing) return;
+    const title = document.title;
+    document.title = processing.progress + "% · " + title;
+    return () => {
+      document.title = title;
+    };
+  }, [processing?.id, processing?.progress]);
+  useEffect(() => {
+    for (const x of entries) {
+      if (x.state === "queued" || x.state === "running")
+        working.current.add(x.id);
+      else if (working.current.delete(x.id) && x.state === "ready") {
+        localStorage.removeItem("length:" + x.id);
+        if (window.Notification?.permission === "granted")
+          new Notification("Your lesson is ready", { body: x.profile.title });
+      }
+    }
+  }, [entries]);
   const d = doc!,
     r = d?.report,
     p = d?.profile,
@@ -411,6 +437,10 @@ function App() {
           sending.current = null;
           setSent(null);
         }
+        // The server only reports a length once the lesson is ready.
+        void mediaLength(file).then((seconds) => {
+          if (seconds) localStorage.setItem("length:" + x.id, String(seconds));
+        });
         route("Studio");
         wait(x.id);
         await list();
@@ -985,6 +1015,7 @@ function App() {
   function studio() {
     if (pending) {
       const job = entries.find((e) => e.id === pending);
+      const length = Number(localStorage.getItem("length:" + pending));
       return (
         <section className="box job stack">
           <Strand />
@@ -998,10 +1029,36 @@ function App() {
           ) : (
             <>
               <progress value={job?.progress || 0} max={100} />
+              {job && length > 0 && (
+                <p>
+                  {job.state === "queued"
+                    ? "Waiting for its turn. It should take " +
+                      timeLeft(length, 0) +
+                      " once it starts."
+                    : "We think there’s " +
+                      timeLeft(length, job.progress) +
+                      " left. Your computer may be faster or slower."}
+                </p>
+              )}
               <p>
                 Keep Cadence running. You can look at other lessons while you
                 wait.
               </p>
+              {alerts === "default" && (
+                <button
+                  className="lineBtn"
+                  onClick={() =>
+                    Notification.requestPermission().then(setAlerts)
+                  }
+                >
+                  Notify me when it’s ready
+                </button>
+              )}
+              {alerts === "granted" && (
+                <small>
+                  We’ll send a notification when it’s ready. Keep this tab open.
+                </small>
+              )}
             </>
           )}
           <button className="lineBtn" onClick={() => route("Lessons")}>

@@ -136,6 +136,41 @@ export const fmt = (t: number) =>
   [Math.floor(t / 60), Math.floor(t % 60)]
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
+// [server progress, share of the run finished]. Shares and the real-time
+// factor of a whole pass were timed on the reference laptop.
+const timeline = [
+  [4, 0],
+  [12, 0.071],
+  [17, 0.085],
+  [55, 0.811],
+  [95, 1],
+];
+const realTimeFactor = 0.624;
+export function timeLeft(duration: number, progress: number) {
+  const next = timeline.findIndex(([at]) => at > progress);
+  let done = next ? 1 : 0;
+  if (next > 0) {
+    const [a, from] = timeline[next - 1],
+      [b, to] = timeline[next];
+    done = from + ((to - from) * (progress - a)) / (b - a);
+  }
+  const minutes = Math.ceil((duration * realTimeFactor * (1 - done)) / 60);
+  return minutes > 1 ? "about " + minutes + " minutes" : "about a minute";
+}
+export function mediaLength(file: File) {
+  return new Promise<number>((resolve) => {
+    const video = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    const finish = () => {
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(video.duration) ? video.duration : 0);
+    };
+    video.preload = "metadata";
+    video.onloadedmetadata = finish;
+    video.onerror = finish;
+    video.src = url;
+  });
+}
 export const pct = (n: number, total: number) =>
   total ? Math.round((100 * n) / total) + "%" : "—";
 const unreachable =
