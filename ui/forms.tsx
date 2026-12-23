@@ -46,7 +46,13 @@ export function Modal({
     >
       <div className="between dialogTitle">
         <h2>{title}</h2>
-        <button type="button" title="Close" disabled={!leave} onClick={leave}>
+        <button
+          type="button"
+          title="Close"
+          aria-label="Close"
+          disabled={!leave}
+          onClick={leave}
+        >
           <X />
         </button>
       </div>

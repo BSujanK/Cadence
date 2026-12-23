@@ -470,6 +470,24 @@ main {
   color: var(--sub);
   margin-top: 6px;
 }
+.byMinute {
+  grid-column: 1 / -1;
+  font-size: 13px;
+}
+.byMinute > div {
+  max-height: 260px;
+  overflow: auto;
+}
+.byMinute table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.byMinute th,
+.byMinute td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--edge);
+}
 .labels {
   display: grid;
   height: 105px;

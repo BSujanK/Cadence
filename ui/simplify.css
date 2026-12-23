@@ -7,6 +7,10 @@
   background: linear-gradient(110deg, #f3f1ff, #fff3ec);
   color: #563796;
 }
+.easier :focus-visible {
+  outline: 3px solid var(--cobalt);
+  outline-offset: 3px;
+}
 .simplifyBtn:hover {
   background: #ece9fc;
 }
@@ -117,6 +121,33 @@
 .rewrite .rationale,
 .rewrite .sourceNote {
   margin: 10px 0;
+}
+.strength {
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px solid var(--edge);
+  background: #fff;
+}
+.strength svg {
+  width: 14px;
+  height: 14px;
+}
+.strengthTip {
+  max-width: 280px;
+  padding: 12px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+@supports (position-area: block-end) {
+  .strengthTip {
+    position-area: block-end;
+    position-try-fallbacks: flip-block;
+    inset: auto;
+    margin: 6px;
+  }
 }
 .draft {
   background: linear-gradient(115deg, #eeefff, #f6f4ff);

@@ -188,16 +188,20 @@ export const Tape = memo(
   (a, b) => a.terms === b.terms,
 );
 
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)");
+// Animation stays off until the teacher turns it on.
+export const isStill = () =>
+  reducedMotion().matches || localStorage.getItem("quiet") !== "false";
+
 export function MotionSwitch({ changed }: { changed: (v: boolean) => void }) {
-  const [still, set] = useState(
-    () =>
-      matchMedia("(prefers-reduced-motion: reduce)").matches ||
-      localStorage.getItem("quiet") === "true",
-  );
+  const [still, set] = useState(isStill);
+  const [reduced, setReduced] = useState(() => reducedMotion().matches);
   useEffect(() => {
-    const q = matchMedia("(prefers-reduced-motion: reduce)");
-    const change = () =>
-      set(q.matches || localStorage.getItem("quiet") === "true");
+    const q = reducedMotion();
+    const change = () => {
+      setReduced(q.matches);
+      set(isStill());
+    };
     q.addEventListener("change", change);
     return () => q.removeEventListener("change", change);
   }, []);
@@ -282,6 +286,7 @@ export function MotionSwitch({ changed }: { changed: (v: boolean) => void }) {
     };
   }, [still, changed]);
   const title = still ? "Enable animation" : "Pause animation";
+  if (reduced) return null;
   return (
     <button
       title={title}
