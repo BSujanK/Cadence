@@ -17,7 +17,7 @@ Setup downloads the speech, statement-comparison, sentence-embedding and gesture
 | `weights/tone` | `config.json`, `tokenizer.json`, `model_quantized.onnx` | deberta-v3-base (MIT); DynaSent round 2 (CC BY 4.0) and synthetic comments written by Gemma 4 |
 | `weights/tagger` | `config.json`, `tokenizer.json`, `tagger_quantized.onnx` | electra-base-discriminator (Apache 2.0); AMI Meeting Corpus transcripts (CC BY 4.0, the AMI Consortium) |
 
-models.lock holds the SHA-256 of every file. Setup and Start Cadence stop if one is missing or differs. Results and limits are in [the model card](ml/MODEL_CARD.md), and the licence of every source is quoted in [the source notes](notes/SOURCES.md). The tone estimate comes from text a student wrote. It is separate from the feeling the student reports and from quiz outcomes.
+models.lock holds the SHA-256 of every file. Setup and Start Cadence stop if one is missing or differs. Results and limits are in [the model card](ml/MODEL_CARD.md), and the licence of every source is quoted in [the source notes](notes/SOURCES.md). The licence texts and attributions for the two models and their training data are in the `notices` folder. Keep them with any copy of the weights. The tone estimate comes from text a student wrote. It is separate from the feeling the student reports and from quiz outcomes.
 
 ## Studio controls
 

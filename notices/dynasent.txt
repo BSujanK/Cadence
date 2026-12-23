@@ -1,0 +1,12 @@
+DynaSent, round 2 (dynasent-v1.1.zip)
+Christopher Potts, Zhengxuan Wu, Atticus Geiger and Douwe Kiela. 2020. "DynaSent: A
+dynamic benchmark for sentiment analysis". https://arxiv.org/abs/2012.15349
+https://github.com/cgpotts/dynasent
+
+"DynaSent has a [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/)."
+(quoted from https://raw.githubusercontent.com/cgpotts/dynasent/main/README.md)
+
+Licence: https://creativecommons.org/licenses/by/4.0/
+
+Changes: used as training data, together with synthetic comments, for Cadence's comment
+tone classifier (weights/tone). The classifier does not contain the dataset's files.
