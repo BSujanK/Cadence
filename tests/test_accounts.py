@@ -1,3 +1,4 @@
+import json
 import re
 import secrets
 
@@ -5,7 +6,9 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from service import data, main
+from service import data, live, main
+from tests.test_storage import VIDEO, complete, send
+from tests.test_storage import studio as studio  # noqa: PLC0414 - expose the shared pytest fixture
 from tests.test_studio import client as client  # noqa: PLC0414 - expose the shared pytest fixture
 from tests.test_studio import insert, play
 from tests.test_tenancy import raw
@@ -467,3 +470,155 @@ def test_other_workspace_cannot_read_or_change_settings(client, clean):
         "retention_days": 365,
         "raw_retention_hours": 24,
     }
+
+
+def actions(c):
+    return [(a["action"], a["actor"]) for a in c.get("/api/audit").json()["items"]]
+
+
+def test_account_events_are_audited_newest_first(client):
+    r = client.post(
+        "/api/session", json={"name": "ada", "password": "ada" * 5, "create": True}
+    )
+    code = r.json()["recovery"]
+    client.post(
+        "/api/account/password",
+        json={"current": "ada" * 5, "password": "ada new password"},
+    )
+    client.delete("/api/session")
+    recover(client, "ada", code, "ada third password")
+    client.patch("/api/workspace", json={"retention_days": 90})
+    items = client.get("/api/audit").json()["items"]
+    assert [(a["action"], a["actor"]) for a in items] == [
+        ("retention_changed", "ada"),
+        ("sign_in", "ada"),
+        ("recovery_used", "ada"),
+        ("sign_out", "ada"),
+        ("password_changed", "ada"),
+        ("sign_in", "ada"),
+    ]
+    assert items[0]["detail"] == {"before": 365, "after": 90}
+    assert items[0]["id"] > items[1]["id"] and isinstance(items[0]["at"], int)
+
+
+def test_member_events_are_audited(client):
+    signup(client, "boss")
+    member = add_teacher(client)
+    teacher, _ = first_sign_in()
+    teacher.request("DELETE", "/api/account", json={"password": "my own password"})
+    second = add_teacher(client, "teach2")
+    client.delete("/api/members/" + second["id"])
+    sweep_all()
+    items = client.get("/api/audit").json()["items"]
+    rows = [(a["action"], a["actor"], a["target"], a["detail"]) for a in items]
+    assert rows[:5] == [
+        ("member_removed", "boss", second["id"], {"name": "teach2"}),
+        ("member_created", "boss", second["id"], {"name": "teach2"}),
+        ("account_deleted", None, member["id"], {"name": "teach"}),
+        ("password_changed", None, None, {}),
+        ("sign_in", None, None, {}),
+    ]
+
+
+def test_lesson_events_are_audited(studio, monkeypatch):
+    monkeypatch.setattr(live, "interfaces", lambda: {"127.0.0.1": "Test"})
+    signup(studio, "lena")
+    owner = account("lena")
+    sent = studio.post(
+        "/api/upload",
+        headers={"Idempotency-Key": "audited-upload-1"},
+        files={"recording": ("clip.mp4", VIDEO)},
+        data={"profile": json.dumps(main.demo()["profile"]), "consent": "yes"},
+    )
+    assert sent.status_code == 202
+    upload, etags = send(studio, VIDEO)
+    assert complete(studio, upload, etags, "audited-upload-2").status_code == 202
+    uid = insert(studio, owner)
+    base = "/api/lesson/" + uid
+    studio.get(base)
+    studio.get("/api/lesson/example")
+    assert studio.post(base + "/export", json={"kind": "report"}).json() == {}
+    assert studio.post(base + "/export", json={"kind": "other"}).status_code == 422
+    assert (
+        studio.post(base + "/live", json={"address": "127.0.0.1", "rev": 1}).status_code
+        == 200
+    )
+    studio.delete(base + "/live")
+    studio.delete(base + "/live")
+    studio.delete(base)
+    items = studio.get("/api/audit").json()["items"]
+    rows = [(a["action"], a["target"]) for a in items if a["action"] != "sign_in"]
+    assert rows == [
+        ("lesson_deleted", uid),
+        ("checkin_stopped", uid),
+        ("checkin_started", uid),
+        ("export", uid),
+        ("lesson_viewed", uid),
+        ("upload", upload),
+        ("upload", sent.json()["id"]),
+    ]
+    assert items[3]["detail"] == {"kind": "report"}
+
+
+def test_retention_deletions_are_audited_without_an_actor(client, admin):
+    signup(client)
+    owner = account(client.get("/api/session").json()["name"])
+    uid = insert(client, owner)
+    aged(admin, uid, 400)
+    sweep_all()
+    newest = client.get("/api/audit").json()["items"][0]
+    assert (newest["action"], newest["actor"], newest["target"]) == (
+        "lesson_deleted",
+        None,
+        uid,
+    )
+    assert newest["detail"] == {"reason": "retention"}
+
+
+def test_audit_is_append_only_for_the_app_role(client, clean):
+    signup(client, "ana")
+    mine = account("ana")
+    other = browser()
+    signup(other, "bea")
+    theirs = account("bea")
+    with raw(clean, mine["tenant"]) as c:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            c.execute("update audit set action='sign_out'")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            c.execute("delete from audit")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            c.execute("truncate audit")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            c.execute(
+                "insert into audit(tenant_id,action) values(%s,'sign_in')",
+                (theirs["tenant"],),
+            )
+    assert actions(client) == [("sign_in", "ana")]
+
+
+def test_audit_list_pages_by_id(client, admin):
+    signup(client)
+    tenant = account(client.get("/api/session").json()["name"])["tenant"]
+    admin.execute(
+        "insert into audit(tenant_id,action) select %s,'export' from generate_series(1,110)",
+        (tenant,),
+    )
+    first = client.get("/api/audit").json()
+    second = client.get(f"/api/audit?before={first['next']}").json()
+    third = client.get(f"/api/audit?before={second['next']}").json()
+    assert [len(p["items"]) for p in (first, second, third)] == [50, 50, 11]
+    assert third["next"] is None
+    ids = [a["id"] for p in (first, second, third) for a in p["items"]]
+    assert ids == sorted(ids, reverse=True) and len(set(ids)) == 111
+    assert client.get("/api/audit?before=0").status_code == 422
+
+
+def test_audit_rows_stay_in_their_workspace(client):
+    signup(client, "carla")
+    add_teacher(client)
+    other = browser()
+    signup(other, "dina")
+    assert actions(other) == [("sign_in", "dina")]
+    teacher, _ = first_sign_in()
+    r = teacher.get("/api/audit")
+    assert r.status_code == 403

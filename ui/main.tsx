@@ -37,6 +37,7 @@ import {
   X,
   KeyRound,
   Users,
+  ScrollText,
 } from "lucide-react";
 import {
   api,
@@ -73,6 +74,7 @@ import {
   DeleteForm,
   Retention,
   WorkspaceSettings,
+  AuditLog,
 } from "./account";
 import { Player } from "./Player";
 import { Transcript } from "./Transcript";
@@ -133,6 +135,7 @@ type Dialog =
   | "Members"
   | "Delete account"
   | "Workspace settings"
+  | "Activity"
   | "Delete workspace"
   | "Class check-in"
   | "Export lesson";
@@ -456,6 +459,12 @@ function App() {
       showCode({ code: recovery, rotated });
       open("Recovery code");
     } else await arrive(items);
+  }
+  function exported(kind: "report" | "script" | "captions") {
+    if (!demo)
+      api("lesson/" + d.id + "/export", "POST", { kind }).catch((e) =>
+        error(e.message),
+      );
   }
   async function signedOut() {
     identity.current++;
@@ -1575,6 +1584,10 @@ function App() {
                   <SlidersHorizontal />
                   Workspace settings
                 </button>
+                <button className="lineBtn" onClick={() => open("Activity")}>
+                  <ScrollText />
+                  Activity
+                </button>
               </>
             ) : (
               <Retention run={task} />
@@ -1660,6 +1673,8 @@ function App() {
         );
       case "Members":
         return <Members me={session.name ?? ""} run={task} />;
+      case "Activity":
+        return <AuditLog run={task} />;
       case "Workspace settings":
         return (
           <WorkspaceSettings
@@ -1738,6 +1753,7 @@ function App() {
                 "Cadence rehearsal.txt",
                 String(new FormData(e.currentTarget).get("draft")),
               );
+              exported("script");
               open();
             }}
           >
@@ -1768,7 +1784,10 @@ function App() {
             </p>
             <button
               className="lineBtn"
-              onClick={() => save("Cadence review.txt", summary(d))}
+              onClick={() => {
+                save("Cadence review.txt", summary(d));
+                exported("report");
+              }}
             >
               <Download />
               Teaching report
@@ -1782,7 +1801,8 @@ function App() {
             </button>
             <button
               className="lineBtn"
-              onClick={() =>
+              onClick={() => {
+                exported("captions");
                 save(
                   "Cadence captions.vtt",
                   "WEBVTT\n\n" +
@@ -1799,8 +1819,8 @@ function App() {
                       )
                       .join("\n\n"),
                   "text/vtt",
-                )
-              }
+                );
+              }}
             >
               <CaptionsIcon />
               Caption file

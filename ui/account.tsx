@@ -393,3 +393,125 @@ export function WorkspaceSettings({
     </form>
   );
 }
+type AuditEntry = {
+  id: number;
+  at: number;
+  action: string;
+  actor: string | null;
+  target: string | null;
+  detail: Record<string, string | number>;
+};
+const describedByName = {
+  member_created: true,
+  member_removed: true,
+  account_deleted: true,
+};
+const exports: Record<string, string> = {
+  report: "teaching report",
+  script: "rehearsal script",
+  captions: "caption file",
+};
+function describe(e: AuditEntry) {
+  const d = e.detail;
+  switch (e.action) {
+    case "sign_in":
+      return "Signed in";
+    case "sign_out":
+      return "Signed out";
+    case "password_changed":
+      return "Changed their password";
+    case "recovery_used":
+      return "Reset their password with a recovery code";
+    case "member_created":
+      return "Added " + d.name;
+    case "member_removed":
+      return "Removed " + d.name + " and their lessons";
+    case "account_deleted":
+      return "Deleted their account (" + d.name + ") and lessons";
+    case "upload":
+      return "Uploaded a lesson";
+    case "lesson_viewed":
+      return "Opened a lesson";
+    case "export":
+      return "Downloaded a " + (exports[d.kind] ?? "file");
+    case "lesson_deleted":
+      return d.reason === "retention"
+        ? "Lesson deleted after the retention period"
+        : "Deleted a lesson";
+    case "retention_changed":
+      return (
+        "Changed lesson retention from " + d.before + " to " + d.after + " days"
+      );
+    case "checkin_started":
+      return "Started a class check-in";
+    case "checkin_stopped":
+      return "Ended a class check-in";
+    default:
+      return e.action;
+  }
+}
+export function AuditLog({ run }: { run: Run }) {
+  const [items, setItems] = useState<AuditEntry[]>([]),
+    [next, setNext] = useState<number | null>(null);
+  async function load(before?: number) {
+    const page = await api<{ items: AuditEntry[]; next: number | null }>(
+      "audit" + (before ? "?before=" + before : ""),
+    );
+    setItems((old) => (before ? [...old, ...page.items] : page.items));
+    setNext(page.next);
+  }
+  useEffect(() => {
+    run(() => load());
+  }, []);
+  return (
+    <div className="stack">
+      <p>
+        Who did what in this workspace, newest first. We record sign-ins,
+        account changes and lesson activity, never what a lesson contains.
+        Nobody can edit or remove these entries.
+      </p>
+      <div className="auditLog">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">Who</th>
+              <th scope="col">What</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((e) => (
+              <tr key={e.id}>
+                <td>
+                  <time dateTime={new Date(e.at * 1000).toISOString()}>
+                    {new Date(e.at * 1000).toLocaleString(undefined, {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
+                  </time>
+                </td>
+                <td>
+                  {e.actor ??
+                    (e.action === "lesson_deleted"
+                      ? "Cadence"
+                      : "Deleted account")}
+                </td>
+                <td>
+                  {describe(e)}
+                  {e.target && !(e.action in describedByName) && (
+                    <small>Lesson {e.target.slice(0, 8)}</small>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {next && (
+        <button className="lineBtn" onClick={() => run(() => load(next))}>
+          Show older entries
+        </button>
+      )}
+    </div>
+  );
+}

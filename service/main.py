@@ -71,6 +71,13 @@ def fail(n, msg):
     raise HTTPException(n, msg)
 
 
+def record(c, person, action, target=None, **detail):
+    c.execute(
+        "insert into audit(tenant_id,user_id,action,target,detail) values(%s,%s,%s,%s,%s)",
+        (person["tenant"], person["id"], action, target, Jsonb(detail)),
+    )
+
+
 def recent(q):
     while q and q[0] < now() - 60:
         q.popleft()
@@ -438,6 +445,7 @@ def begin(request, owner, tenant, body):
             "insert into sessions(digest,user_id,tenant_id,expires) values(%s,%s,%s,now()+interval '12 hours')",
             (digest(secret), owner, tenant),
         )
+        record(c, {"id": owner, "tenant": tenant}, "sign_in")
     res = JSONResponse(body)
     res.set_cookie(
         cookie(request), secret, httponly=True, samesite="strict", max_age=43200
@@ -469,6 +477,7 @@ def recover(body: Recover, request: Request):
         ).rowcount:
             fail(401, WRONG_CODE)
         c.execute("delete from sessions where user_id=%s", (r["id"],))
+        record(c, r, "recovery_used")
     return begin(
         request,
         r["id"],
@@ -483,6 +492,7 @@ def logout(request: Request):
     if person:
         with db(True, person["tenant"]) as c:
             c.execute("delete from sessions where digest=%s", (digest(token(request)),))
+            record(c, person, "sign_out")
     live.close(login=digest(token(request)))
     response = JSONResponse({})
     response.delete_cookie(cookie(request))
@@ -562,14 +572,17 @@ def change_password(body: NewPassword, request: Request, person=_SIGNED):
             "delete from sessions where user_id=%s and digest<>%s",
             (person["id"], digest(token(request))),
         )
+        record(c, person, "password_changed")
     return {"recovery": code} if code else {}
 
 
 def remove_member(c, uid):
     """Sign the member out and hand their lessons to the sweeper, which deletes the account after."""
-    if not c.execute(
-        "update users set state='deleting' where id=%s and state='active'", (uid,)
-    ).rowcount:
+    removed = c.execute(
+        "update users set state='deleting' where id=%s and state='active' returning name",
+        (uid,),
+    ).fetchone()
+    if not removed:
         fail(404, "Member unavailable.")
     c.execute("delete from sessions where user_id=%s", (uid,))
     # Jobs before lessons, the order the worker locks them in.
@@ -582,6 +595,7 @@ def remove_member(c, uid):
         "update lessons set state='deleting' where owner_id=%s and state<>'deleting'",
         (uid,),
     )
+    return removed["name"]
 
 
 def remove_workspace(c, tenant):
@@ -614,7 +628,8 @@ def delete_account(body: Confirm, request: Request, person=_AUTH):
     check_password(person, body.password, "Check your password.")
     with db(True, person["tenant"]) as c:
         if person["role"] != "admin":
-            remove_member(c, person["id"])
+            name = remove_member(c, person["id"])
+            record(c, person, "account_deleted", person["id"], name=name)
         elif c.execute(
             "select 1 from users where state='active' and id<>%s limit 1",
             (person["id"],),
@@ -648,10 +663,15 @@ def workspace(person=_AUTH):
 @app.patch("/api/workspace")
 def set_retention(body: Retention, person=_ADMIN):
     with db(True, person["tenant"]) as c:
+        old = c.execute(
+            "select retention_days from tenants where id=%s for update",
+            (person["tenant"],),
+        ).fetchone()["retention_days"]
         c.execute(
             "update tenants set retention_days=%s where id=%s",
             (body.retention_days, person["tenant"]),
         )
+        record(c, person, "retention_changed", before=old, after=body.retention_days)
         return c.execute(WORKSPACE, (person["tenant"],)).fetchone()
 
 
@@ -679,6 +699,7 @@ def add_member(body: NewMember, person=_ADMIN):
             (uid, person["tenant"], body.name.lower(), body.name, hashed),
         ).rowcount:
             fail(409, "That username is taken. Try another one.")
+        record(c, person, "member_created", uid, name=body.name)
         return c.execute(MEMBER + " where id=%s", (uid,)).fetchone()
 
 
@@ -689,7 +710,7 @@ def drop_member(uid: str, person=_ADMIN):
     if uid == str(person["id"]):
         fail(409, "To remove your own account, use Delete account.")
     with db(True, person["tenant"]) as c:
-        remove_member(c, uid)
+        record(c, person, "member_removed", uid, name=remove_member(c, uid))
     return {"queued": True}
 
 
@@ -751,6 +772,7 @@ def upload(
                 ),
             )
             queue.enqueue(c, tenant, uid)
+            record(c, owner, "upload", uid)
         keep = True
         return {"id": str(uid)}
     finally:
@@ -867,6 +889,7 @@ def complete_upload(
         ).rowcount:
             fail(404, "Upload unavailable.")
         queue.enqueue(c, tenant, upload)
+        record(c, owner, "upload", upload)
     return {"id": upload}
 
 
@@ -950,7 +973,11 @@ def demo():
 def get_lesson(uid: str, request: Request):
     if uid == "example":
         return demo()
-    return detail(uid, auth(request))
+    owner = auth(request)
+    doc = detail(uid, owner)
+    with db(True, owner["tenant"]) as c:
+        record(c, owner, "lesson_viewed", uid)
+    return doc
 
 
 def detail(uid, owner):
@@ -1060,6 +1087,7 @@ def remove(uid: str, owner=_AUTH):
             queue.cancel(c, uid)
         lesson(c, uid, owner)
         c.execute("update lessons set state='deleting' where id=%s", (uid,))
+        record(c, owner, "lesson_deleted", uid)
     live.close(uid=uid)
     return {"queued": True}
 
@@ -1195,9 +1223,15 @@ def room_status(owner=_AUTH):
     return live.status(owner)
 
 
+def checking_in(uid):
+    room = live.current
+    return bool(room and room.uid == uid)
+
+
 @app.post("/api/lesson/{uid}/live")
 def open_room(uid: str, request: Request, body: StartRoom, owner=_AUTH):
-    return live.start(
+    already = checking_in(uid)
+    status = live.start(
         owner,
         digest(token(request)),
         uid,
@@ -1205,14 +1239,48 @@ def open_room(uid: str, request: Request, body: StartRoom, owner=_AUTH):
         body.rev,
         Reply,
     )
+    if not already:
+        with db(True, owner["tenant"]) as c:
+            record(c, owner, "checkin_started", uid)
+    return status
 
 
 @app.delete("/api/lesson/{uid}/live")
 def close_room(uid: str, owner=_AUTH):
     with db(tenant=owner["tenant"]) as c:
         lesson(c, uid, owner)
-    live.close(uid=uid)
+    if checking_in(uid):
+        live.close(uid=uid)
+        with db(True, owner["tenant"]) as c:
+            record(c, owner, "checkin_stopped", uid)
     return {"active": False}
+
+
+class Export(Base):
+    kind: Literal["report", "script", "captions"]
+
+
+@app.post("/api/lesson/{uid}/export")
+def exported(uid: str, b: Export, owner=_AUTH):
+    """Exports are built in the browser, which reports each one here for the audit log."""
+    with db(True, owner["tenant"]) as c:
+        lesson(c, uid, owner)
+        record(c, owner, "export", uid, kind=b.kind)
+    return {}
+
+
+@app.get("/api/audit")
+def audit(
+    person=_ADMIN, before: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None
+):
+    with db(tenant=person["tenant"]) as c:
+        rows = c.execute(
+            """select a.id,extract(epoch from a.at)::bigint at,a.action,a.target::text target,a.detail,u.name actor
+            from audit a left join users u on u.id=a.user_id
+            where %s::bigint is null or a.id<%s order by a.id desc limit 51""",
+            (before, before),
+        ).fetchall()
+    return {"items": rows[:50], "next": rows[49]["id"] if len(rows) > 50 else None}
 
 
 @app.get("/health")

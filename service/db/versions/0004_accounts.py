@@ -1,4 +1,4 @@
-"""Account recovery codes, workspace members, deletion and lesson retention.
+"""Account recovery, workspace members, deletion, lesson retention and an audit log.
 
 Revision ID: 0004
 Revises: 0003
@@ -66,11 +66,15 @@ FUNCTIONS = {
         and l.state not in ('deleting', 'uploading')
         and l.created <= now() - interval '30 days'
         and l.created <= now() - make_interval(days => t.retention_days);
-      update lessons l set state = 'deleting'
-      from tenants t
-      where t.id = l.tenant_id and l.state not in ('deleting', 'uploading')
-        and l.created <= now() - interval '30 days'
-        and l.created <= now() - make_interval(days => t.retention_days);
+      with expired as (
+        update lessons l set state = 'deleting'
+        from tenants t
+        where t.id = l.tenant_id and l.state not in ('deleting', 'uploading')
+          and l.created <= now() - interval '30 days'
+          and l.created <= now() - make_interval(days => t.retention_days)
+        returning l.id, l.tenant_id)
+      insert into audit(tenant_id, action, target, detail)
+      select e.tenant_id, 'lesson_deleted', e.id, '{"reason": "retention"}' from expired e;
       return query
         select l.id, l.tenant_id, l.media, false from lessons l where l.state = 'deleting'
         union all
@@ -82,6 +86,22 @@ FUNCTIONS = {
             and j.updated + make_interval(hours => t.raw_retention_hours) <= now());
     end $$""",
 }
+ACTIONS = [
+    "sign_in",
+    "sign_out",
+    "password_changed",
+    "recovery_used",
+    "member_created",
+    "member_removed",
+    "account_deleted",
+    "upload",
+    "lesson_viewed",
+    "export",
+    "lesson_deleted",
+    "retention_changed",
+    "checkin_started",
+    "checkin_stopped",
+]
 EARLIER = {
     LOCAL_USER: first.FUNCTIONS[LOCAL_USER],
     SESSION: first.FUNCTIONS[SESSION],
@@ -101,6 +121,15 @@ def upgrade():
       check (retention_days between 30 and 730)""")
     op.execute(f"grant update (state, retention_days) on tenants to {role}")
     op.execute("create index lessons_created on lessons(created)")
+    op.execute(
+        "alter table audit add column detail jsonb not null default '{}',"
+        " add constraint audit_action check (action in ("
+        + ", ".join(f"'{a}'" for a in ACTIONS)
+        + "))"
+    )
+    op.execute("create index audit_newest on audit(tenant_id, id desc)")
+    # Append-only for the service: a compromised API can add rows but not rewrite history.
+    op.execute(f"revoke update, delete on audit from {role}")
     op.execute("""alter table users
       add column recovery text,
       add column must_change boolean not null default false,
@@ -116,6 +145,9 @@ def downgrade():
         third.swap(signature, signature, body)
     op.execute("""alter table users
       drop column state, drop column must_change, drop column recovery""")
+    op.execute(f"grant update, delete on audit to {first.app_role()}")
+    op.execute("drop index audit_newest")
+    op.execute("alter table audit drop constraint audit_action, drop column detail")
     op.execute("drop index lessons_created")
     op.execute(
         f"revoke update (state, retention_days) on tenants from {first.app_role()}"

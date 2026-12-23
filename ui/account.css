@@ -68,3 +68,36 @@
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+.auditLog {
+  max-height: 52dvh;
+  overflow: auto;
+  border-top: 2px solid var(--ink);
+}
+.auditLog table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+}
+.auditLog th {
+  position: sticky;
+  top: 0;
+  background: var(--cream);
+  font-weight: 750;
+}
+.auditLog th,
+.auditLog td {
+  padding: 8px 8px 8px 0;
+  border-bottom: 1px solid var(--edge);
+  vertical-align: top;
+}
+.auditLog td:first-child {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+}
+.auditLog small {
+  display: block;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
