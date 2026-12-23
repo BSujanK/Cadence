@@ -166,20 +166,6 @@ export function timeLeft(duration: number, progress: number) {
   const minutes = Math.ceil((duration * realTimeFactor * (1 - done)) / 60);
   return minutes > 1 ? "about " + minutes + " minutes" : "about a minute";
 }
-export function mediaLength(file: File) {
-  return new Promise<number>((resolve) => {
-    const video = document.createElement("video");
-    const url = URL.createObjectURL(file);
-    const finish = () => {
-      URL.revokeObjectURL(url);
-      resolve(Number.isFinite(video.duration) ? video.duration : 0);
-    };
-    video.preload = "metadata";
-    video.onloadedmetadata = finish;
-    video.onerror = finish;
-    video.src = url;
-  });
-}
 export function pitchLevel(hz: number, usual: number) {
   const semitones = 12 * Math.log2(hz / usual);
   // The same 1.4 semitone margin the key-word notes use.

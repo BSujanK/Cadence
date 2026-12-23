@@ -52,7 +52,6 @@ import {
   feelings,
   pct,
   timeLeft,
-  mediaLength,
   pitchLevel,
   type Lesson,
   type Profile,
@@ -398,7 +397,6 @@ function App() {
       if (x.state === "queued" || x.state === "running")
         working.current.add(x.id);
       else if (working.current.delete(x.id) && x.state === "ready") {
-        localStorage.removeItem("length:" + x.id);
         if (window.Notification?.permission === "granted")
           new Notification("Your lesson is ready", { body: x.profile.title });
       }
@@ -475,10 +473,6 @@ function App() {
           sending.current = null;
           setSent(null);
         }
-        // The server only reports a length once the lesson is ready.
-        void mediaLength(file).then((seconds) => {
-          if (seconds) localStorage.setItem("length:" + x.id, String(seconds));
-        });
         route("Studio");
         wait(x.id);
         await list();
@@ -1118,9 +1112,7 @@ function App() {
     if (pending) {
       const job = entries.find((e) => e.id === pending);
       if (job?.state === "planned") return checkInFirst(job);
-      // The server measures uploads; the browser's own reading covers lessons queued without it.
-      const length =
-        job?.duration || Number(localStorage.getItem("length:" + pending));
+      const length = job?.duration ?? 0;
       return (
         <section className="box job stack">
           <Strand />
