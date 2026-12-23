@@ -318,7 +318,7 @@ export function ticket(d: Lesson) {
 export const wording = (phrase: string) =>
   "Student wording (unfiltered): “" + phrase + "”";
 export function rehearsal(d: Lesson) {
-  const picks = d.cards.filter((c) => c.kind === "Language").slice(0, 5);
+  const picks = d.cards.filter((c) => (c.kinds ?? [c.kind]).includes("Language")).slice(0, 5);
   return d.report.segments
     .flatMap((line, i) => {
       const cue = d.report.terms
