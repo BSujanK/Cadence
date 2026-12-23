@@ -1,6 +1,7 @@
 import json
 import re
 import secrets
+import threading
 
 import psycopg
 import pytest
@@ -658,3 +659,64 @@ def test_upload_without_consent_is_refused(studio, admin):
     )
     assert r.status_code == 422
     assert not admin.execute("select 1 from lessons").fetchone()
+
+
+def paused_sign_in(monkeypatch, name, password):
+    """Start a sign-in that waits after its password check until the returned call resumes it."""
+    verified, go, out = threading.Event(), threading.Event(), {}
+    real = main.release
+
+    def paused(n, stamp):
+        real(n, stamp)
+        verified.set()
+        go.wait(10)
+
+    monkeypatch.setattr(main, "release", paused)
+    other = browser()
+    body = {"name": name, "password": password}
+    thread = threading.Thread(
+        target=lambda: out.update(r=other.post("/api/session", json=body))
+    )
+    thread.start()
+    assert verified.wait(10)
+    monkeypatch.setattr(main, "release", real)
+
+    def resume():
+        go.set()
+        thread.join(10)
+        return out["r"].status_code, other.get("/api/session").json()["name"]
+
+    return resume
+
+
+def test_a_sign_in_in_flight_during_a_password_change_gets_no_session(
+    client, monkeypatch
+):
+    me = signup(client)
+    resume = paused_sign_in(monkeypatch, me["name"], me["password"])
+    changed = client.post(
+        "/api/account/password",
+        json={"current": me["password"], "password": "a brand new password"},
+    )
+    assert changed.status_code == 200
+    assert resume() == (401, None)
+
+
+def test_a_sign_in_in_flight_during_recovery_gets_no_session(client, monkeypatch):
+    r = client.post(
+        "/api/session",
+        json={"name": "rhea", "password": "rhea password", "create": True},
+    )
+    resume = paused_sign_in(monkeypatch, "rhea", "rhea password")
+    assert recover(browser(), "rhea", r.json()["recovery"]).status_code == 200
+    assert resume() == (401, None)
+
+
+def test_a_sign_in_with_the_temporary_password_in_flight_gets_no_session(
+    client, monkeypatch
+):
+    signup(client)
+    add_teacher(client)
+    resume = paused_sign_in(monkeypatch, "teach", "temporary pass 1")
+    first_sign_in()
+    assert resume() == (401, None)

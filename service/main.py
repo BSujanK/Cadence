@@ -425,6 +425,7 @@ def login(body: Login, request: Request):
                 (owner, tenant, name, body.name, hashed, recovery),
             ).rowcount:
                 fail(409, "That username is taken. Try another one.")
+        verified = hashed
     else:
         with db() as c:
             r = c.execute(
@@ -435,17 +436,30 @@ def login(body: Login, request: Request):
                 ph.hash(body.password)
                 fail(401, "Check your username and password.")
             ph.verify(r["secret"], body.password)
-            person = r
+            person, verified = r, r["secret"]
             release(name, stamp)
             extra = {"role": r["role"], "change": r["must_change"]}
         except VerificationError:
             fail(401, "Check your username and password.")
-    return begin(request, person, {"name": body.name, **extra})
+    return begin(
+        request,
+        person,
+        verified,
+        {"name": body.name, **extra},
+        "Check your username and password.",
+    )
 
 
-def begin(request, person, body):
+def begin(request, person, verified, body, wrong):
     secret = secrets.token_urlsafe(32)
     with db(True, person["tenant"]) as c:
+        # The share lock orders this against a password change: either the change commits
+        # first and the hash no longer matches, or it waits and then deletes this session.
+        if not c.execute(
+            "select 1 from users where id=%s and secret=%s and state='active' for share",
+            (person["id"], verified),
+        ).fetchone():
+            fail(401, wrong)
         c.execute(
             "insert into sessions(digest,user_id,tenant_id,expires) values(%s,%s,%s,now()+interval '12 hours')",
             (digest(secret), person["id"], person["tenant"]),
@@ -486,7 +500,9 @@ def recover(body: Recover, request: Request):
     return begin(
         request,
         r,
+        hashed,
         {"name": r["name"], "role": r["role"], "change": False, "recovery": code},
+        WRONG_CODE,
     )
 
 
