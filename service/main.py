@@ -61,6 +61,8 @@ FAILS_TOTAL = 100
 # 20 symbols from 32 (no 0, O, 1 or I) is 100 bits, read aloud or typed in groups of four.
 CODE_SYMBOLS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 WRONG_CODE = "Check your username and recovery code."
+# Shown beside the upload checkbox and stored with each lesson, so they cannot drift apart.
+CONSENT = "I have permission to process this recording and class data on this computer."
 
 
 def digest(x):
@@ -398,6 +400,7 @@ def me(request: Request):
         "role": p["role"] if p else None,
         "change": bool(p and p["must_change"]),
         "subjects": list(LEXICON),
+        "consent": CONSENT,
     }
 
 
@@ -761,7 +764,7 @@ def upload(
                 return r
             check_queue(c, owner)
             c.execute(
-                "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile,media) values(%s,%s,%s,%s,'queued','Queued',%s,%s)",
+                "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile,media,consent,consented) values(%s,%s,%s,%s,'queued','Queued',%s,%s,%s,now())",
                 (
                     uid,
                     tenant,
@@ -769,6 +772,7 @@ def upload(
                     key,
                     Jsonb(p.model_dump()),
                     Jsonb({"upload": raw, "bytes": size}),
+                    CONSENT,
                 ),
             )
             queue.enqueue(c, tenant, uid)
@@ -884,8 +888,15 @@ def complete_upload(
             return r
         check_queue(c, owner)
         if not c.execute(
-            "update lessons set state='queued',stage='Queued',request=%s,profile=%s,created=now(),media=(media-'multipart')||%s where id=%s and owner_id=%s and state='uploading'",
-            (key, Jsonb(p.model_dump()), Jsonb({"bytes": size}), upload, owner["id"]),
+            "update lessons set state='queued',stage='Queued',request=%s,profile=%s,created=now(),media=(media-'multipart')||%s,consent=%s,consented=now() where id=%s and owner_id=%s and state='uploading'",
+            (
+                key,
+                Jsonb(p.model_dump()),
+                Jsonb({"bytes": size}),
+                CONSENT,
+                upload,
+                owner["id"],
+            ),
         ).rowcount:
             fail(404, "Upload unavailable.")
         queue.enqueue(c, tenant, upload)

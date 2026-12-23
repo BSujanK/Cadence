@@ -1,4 +1,4 @@
-"""Account recovery, workspace members, deletion, lesson retention and an audit log.
+"""Account recovery, members, deletion, retention, an audit log and recorded consent.
 
 Revision ID: 0004
 Revises: 0003
@@ -128,6 +128,9 @@ def upgrade():
         + "))"
     )
     op.execute("create index audit_newest on audit(tenant_id, id desc)")
+    op.execute("""alter table lessons add column consent text,
+      add column consented timestamptz,
+      add constraint lessons_consent check ((consent is null) = (consented is null))""")
     # Append-only for the service: a compromised API can add rows but not rewrite history.
     op.execute(f"revoke update, delete on audit from {role}")
     op.execute("""alter table users
@@ -145,6 +148,7 @@ def downgrade():
         third.swap(signature, signature, body)
     op.execute("""alter table users
       drop column state, drop column must_change, drop column recovery""")
+    op.execute("alter table lessons drop column consented, drop column consent")
     op.execute(f"grant update, delete on audit to {first.app_role()}")
     op.execute("drop index audit_newest")
     op.execute("alter table audit drop constraint audit_action, drop column detail")

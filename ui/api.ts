@@ -125,6 +125,7 @@ export type Session = {
   subjects: string[];
   role?: "admin" | "teacher" | null;
   change?: boolean;
+  consent?: string;
 };
 export type SignedIn = {
   name: string;

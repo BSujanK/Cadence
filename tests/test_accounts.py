@@ -622,3 +622,39 @@ def test_audit_rows_stay_in_their_workspace(client):
     teacher, _ = first_sign_in()
     r = teacher.get("/api/audit")
     assert r.status_code == 403
+
+
+def test_upload_stores_the_consent_statement_and_time(studio, admin):
+    assert studio.get("/api/session").json()["consent"] == main.CONSENT
+    signup(studio)
+    sent = studio.post(
+        "/api/upload",
+        headers={"Idempotency-Key": "consented-upload-1"},
+        files={"recording": ("clip.mp4", VIDEO)},
+        data={"profile": json.dumps(main.demo()["profile"]), "consent": "yes"},
+    ).json()["id"]
+    upload, etags = send(studio, VIDEO)
+    before = admin.execute(
+        "select consent from lessons where id=%s", (upload,)
+    ).fetchone()
+    assert before == {"consent": None}
+    complete(studio, upload, etags, "consented-upload-2")
+    rows = admin.execute(
+        "select consent,consented,consented<=now() past from lessons where id=any(%s::uuid[])",
+        ([sent, upload],),
+    ).fetchall()
+    assert len(rows) == 2
+    for row in rows:
+        assert row["consent"] == main.CONSENT and row["past"]
+
+
+def test_upload_without_consent_is_refused(studio, admin):
+    signup(studio)
+    r = studio.post(
+        "/api/upload",
+        headers={"Idempotency-Key": "unconsented-upload"},
+        files={"recording": ("clip.mp4", VIDEO)},
+        data={"profile": json.dumps(main.demo()["profile"])},
+    )
+    assert r.status_code == 422
+    assert not admin.execute("select 1 from lessons").fetchone()

@@ -435,8 +435,8 @@ export function LessonForm({
       </details>
       {!d && (
         <label className="check">
-          <input type="checkbox" required />I have permission to process this
-          recording and class data on this computer.
+          <input type="checkbox" required />
+          {session.consent}
         </label>
       )}
       {error && <p role="alert">{error}</p>}
