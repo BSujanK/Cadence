@@ -46,6 +46,8 @@ const headers = { "X-Cadence": "studio" };
     await p.fill("[name=name]", "session_" + Date.now());
     await p.fill("[name=pass]", crypto.randomUUID());
     await p.locator("dialog .primary").click();
+    await p.getByLabel("I’ve saved this code somewhere safe.").check();
+    await p.getByRole("button", { name: "Continue", exact: true }).click();
     await p.locator("button[title='Account']").waitFor();
 
     await p.locator("button[title='New lesson']").click();
