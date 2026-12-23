@@ -35,6 +35,9 @@ import {
   Search,
   ArrowRight,
   X,
+  KeyRound,
+  Users,
+  ScrollText,
 } from "lucide-react";
 import {
   api,
@@ -57,12 +60,22 @@ import {
   type Profile,
   type Tip,
   type Session,
+  type SignedIn,
   type Entry,
   type Setup,
   type Kind,
   type Reply,
 } from "./api";
 import { LessonForm, FeedbackForm, Login, Modal, Pending } from "./forms";
+import {
+  PasswordForm,
+  RecoveryCode,
+  Members,
+  DeleteForm,
+  Retention,
+  WorkspaceSettings,
+  AuditLog,
+} from "./account";
 import { Player } from "./Player";
 import { Transcript } from "./Transcript";
 
@@ -118,6 +131,13 @@ type Dialog =
   | "Clear responses"
   | "Import responses"
   | "Account"
+  | "Change password"
+  | "Recovery code"
+  | "Members"
+  | "Delete account"
+  | "Workspace settings"
+  | "Activity"
+  | "Delete workspace"
   | "Class check-in"
   | "Export lesson";
 const disconnected =
@@ -189,6 +209,7 @@ function App() {
   const [intent, want] = useState<Dialog | Page>();
   const [setup, setSetup] = useState<Setup>();
   const [openReplies, preferReplies] = useState(false);
+  const [code, showCode] = useState({ code: "", rotated: false });
   const [allTips, showAllTips] = useState(false);
   const [alerts, setAlerts] = useState(() => window.Notification?.permission);
   const working = useRef(new Set<string>());
@@ -321,8 +342,9 @@ function App() {
     task(async () => {
       const s = await api<Session>("session");
       account(s);
-      const data = s.name ? await list() : [];
+      const data = s.name && !s.change ? await list() : [];
       await view(data?.find((x) => x.state === "ready")?.id || "example");
+      if (s.change) return open("Change password");
       const initial = new URLSearchParams(location.search).get("view");
       if (initial === "checkin") open("Class check-in");
       if (initial === "pulse") setTab("Class pulse");
@@ -429,21 +451,53 @@ function App() {
     await list();
   }
   function login(name: string, password: string, create: boolean) {
-    task(async () => {
-      const s = await api<{ name: string }>("session", "POST", {
-        name,
-        password,
-        create,
-      });
-      identity.current++;
-      account({ ...session, ...s });
-      const items = await list();
-      if (intent) {
-        route(intent);
-        want(undefined);
-      } else
-        await view(items?.find((x) => x.state === "ready")?.id || "example");
-    });
+    task(async () =>
+      enter(
+        await api<SignedIn>("session", "POST", { name, password, create }),
+        false,
+      ),
+    );
+  }
+  function recover(name: string, code: string, password: string) {
+    task(async () =>
+      enter(
+        await api<SignedIn>("session/recover", "POST", {
+          name,
+          code,
+          password,
+        }),
+        true,
+      ),
+    );
+  }
+  async function enter({ recovery, ...s }: SignedIn, rotated: boolean) {
+    identity.current++;
+    account({ ...session, ...s });
+    if (s.change) return open("Change password");
+    const items = await list();
+    if (recovery) {
+      showCode({ code: recovery, rotated });
+      open("Recovery code");
+    } else await arrive(items);
+  }
+  function exported(kind: "report" | "script" | "captions") {
+    if (!demo)
+      api("lesson/" + d.id + "/export", "POST", { kind }).catch((e) =>
+        error(e.message),
+      );
+  }
+  async function signedOut() {
+    identity.current++;
+    account({ ...session, name: null, role: null, change: false });
+    setEntries([]);
+    open();
+    await view("example");
+  }
+  async function arrive(items?: Entry[]) {
+    if (intent) {
+      route(intent);
+      want(undefined);
+    } else await view(items?.find((x) => x.state === "ready")?.id || "example");
   }
   function submit(profile: Profile, file?: File) {
     task(async () => {
@@ -1585,33 +1639,155 @@ function App() {
           />
         );
       case "Workspace":
-        return <Login submit={login} />;
+        return <Login submit={login} recover={recover} />;
+      case "Recovery code":
+        return (
+          <RecoveryCode
+            name={session.name ?? ""}
+            {...code}
+            done={() =>
+              task(async () => {
+                showCode({ code: "", rotated: false });
+                open();
+                await arrive(await list());
+              })
+            }
+          />
+        );
       case "Account":
         return (
           <div className="stack">
-            <h3>{session.name}</h3>
+            <h3 className="accountName">
+              {session.name}
+              <small>
+                {session.role === "admin" ? "Workspace admin" : "Teacher"}
+              </small>
+            </h3>
             <p>
               We sign you out after 12 hours. Your recordings stay on this
-              computer until you remove them in Lessons. That won’t delete
-              downloads or backups.
+              computer until you remove them in Lessons or they reach the
+              workspace’s retention period. That won’t delete downloads or
+              backups.
+              {session.role === "teacher" &&
+                " Your lessons are private to you: your workspace admin can’t open them."}
             </p>
+            <button className="lineBtn" onClick={() => open("Change password")}>
+              <KeyRound />
+              Change password
+            </button>
+            {session.role === "admin" ? (
+              <>
+                <button className="lineBtn" onClick={() => open("Members")}>
+                  <Users />
+                  Members
+                </button>
+                <button
+                  className="lineBtn"
+                  onClick={() => open("Workspace settings")}
+                >
+                  <SlidersHorizontal />
+                  Workspace settings
+                </button>
+                <button className="lineBtn" onClick={() => open("Activity")}>
+                  <ScrollText />
+                  Activity
+                </button>
+              </>
+            ) : (
+              <Retention run={task} />
+            )}
             <button
               className="lineBtn"
               onClick={() =>
                 task(async () => {
                   await api("session", "DELETE");
-                  identity.current++;
-                  account({ ...session, name: null });
-                  setEntries([]);
-                  open();
-                  await view("example");
+                  await signedOut();
                 })
               }
             >
               <LogOut />
               Sign out
             </button>
+            {session.role === "admin" ? (
+              <button
+                className="danger text"
+                onClick={() => open("Delete workspace")}
+              >
+                <Trash2 />
+                Delete the workspace and all its data
+              </button>
+            ) : (
+              <button
+                className="danger text"
+                onClick={() => open("Delete account")}
+              >
+                <Trash2 />
+                Delete my account and all my data
+              </button>
+            )}
           </div>
+        );
+      case "Delete account":
+      case "Delete workspace":
+        return (
+          <DeleteForm
+            workspace={dialog === "Delete workspace"}
+            submit={(password) =>
+              task(async () => {
+                await api(
+                  dialog === "Delete workspace" ? "workspace" : "account",
+                  "DELETE",
+                  { password },
+                );
+                await signedOut();
+                notify("We’re deleting your data now.");
+              })
+            }
+          />
+        );
+      case "Change password":
+        return (
+          <PasswordForm
+            temporary={session.change}
+            leave={() =>
+              task(async () => {
+                await api("session", "DELETE");
+                await signedOut();
+              })
+            }
+            submit={(current, password) =>
+              task(async () => {
+                const { recovery } = await api<{ recovery?: string }>(
+                  "account/password",
+                  "POST",
+                  { current, password },
+                );
+                const first = session.change;
+                account({ ...session, change: false });
+                if (recovery) {
+                  showCode({ code: recovery, rotated: false });
+                  return open("Recovery code");
+                }
+                open();
+                if (first) await arrive(await list());
+                notify("Password changed. We signed you out everywhere else.");
+              })
+            }
+          />
+        );
+      case "Members":
+        return <Members me={session.name ?? ""} run={task} />;
+      case "Activity":
+        return <AuditLog run={task} />;
+      case "Workspace settings":
+        return (
+          <WorkspaceSettings
+            run={task}
+            saved={(days) => {
+              open();
+              notify("Saved. We keep each lesson for " + days + " days.");
+            }}
+          />
         );
       case "New lesson":
       case "Add recording":
@@ -1684,6 +1860,7 @@ function App() {
                 "Cadence rehearsal.txt",
                 String(new FormData(e.currentTarget).get("draft")),
               );
+              exported("script");
               open();
             }}
           >
@@ -1714,7 +1891,10 @@ function App() {
             </p>
             <button
               className="lineBtn"
-              onClick={() => save("Cadence review.txt", summary(d))}
+              onClick={() => {
+                save("Cadence review.txt", summary(d));
+                exported("report");
+              }}
             >
               <Download />
               Teaching report
@@ -1728,7 +1908,8 @@ function App() {
             </button>
             <button
               className="lineBtn"
-              onClick={() =>
+              onClick={() => {
+                exported("captions");
                 save(
                   "Cadence captions.vtt",
                   "WEBVTT\n\n" +
@@ -1745,8 +1926,8 @@ function App() {
                       )
                       .join("\n\n"),
                   "text/vtt",
-                )
-              }
+                );
+              }}
             >
               <CaptionsIcon />
               Caption file
@@ -1909,6 +2090,10 @@ function App() {
         <Modal
           key={dialog}
           busy={busy}
+          locked={
+            dialog === "Recovery code" ||
+            (dialog === "Change password" && !!session.change)
+          }
           title={dialog}
           close={() => open()}
           cancel={

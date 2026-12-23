@@ -130,7 +130,19 @@ export type Entry = {
   rate: number | null;
   span: number | null;
 };
-export type Session = { name: string | null; subjects: string[] };
+export type Session = {
+  name: string | null;
+  subjects: string[];
+  role?: "admin" | "teacher" | null;
+  change?: boolean;
+  consent?: string;
+};
+export type SignedIn = {
+  name: string;
+  role: "admin" | "teacher";
+  change: boolean;
+  recovery?: string;
+};
 export type Imported = { notes: string; glossary: string[]; cut: boolean };
 export const blank: Profile = {
   title: "",
@@ -200,7 +212,7 @@ function settle<T>(
   method: string,
 ): T {
   if (status >= 200 && status < 300) return data;
-  if (status === 401 && !(route === "session" && method === "POST")) {
+  if (status === 401 && !(route.startsWith("session") && method === "POST")) {
     expired();
     throw new SessionEnded();
   }
@@ -315,7 +327,9 @@ export function ticket(d: Lesson) {
 export const wording = (phrase: string) =>
   "Student wording (unfiltered): “" + phrase + "”";
 export function rehearsal(d: Lesson) {
-  const picks = d.cards.filter((c) => (c.kinds ?? [c.kind]).includes("Language")).slice(0, 5);
+  const picks = d.cards
+    .filter((c) => (c.kinds ?? [c.kind]).includes("Language"))
+    .slice(0, 5);
   return d.report.segments
     .flatMap((line, i) => {
       const cue = d.report.terms

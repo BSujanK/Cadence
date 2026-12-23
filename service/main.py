@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import re
 import secrets
 import shutil
 import subprocess
@@ -62,6 +63,11 @@ NOTES_SECONDS = 30
 NO_SPACE = "Free up space for the video plus another 4 GB on this computer."
 FAILS_PER_NAME = 10
 FAILS_TOTAL = 100
+# 20 symbols from 32 (no 0, O, 1 or I) is 100 bits, read aloud or typed in groups of four.
+CODE_SYMBOLS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+WRONG_CODE = "Check your username and recovery code."
+# Shown beside the upload checkbox and stored with each lesson, so they cannot drift apart.
+CONSENT = "I have permission to process this recording and class data on this computer."
 
 
 def digest(x):
@@ -70,6 +76,14 @@ def digest(x):
 
 def fail(n, msg):
     raise HTTPException(n, msg)
+
+
+def record(c, person, action, target=None, **detail):
+    """The actor's name is copied, so the entry still says who acted after their account is deleted."""
+    c.execute(
+        "insert into audit(tenant_id,user_id,actor,action,target,detail) values(%s,%s,%s,%s,%s,%s)",
+        (person["tenant"], person["id"], person["name"], action, target, Jsonb(detail)),
+    )
 
 
 def recent(q):
@@ -89,6 +103,26 @@ def release(name, stamp):
     with guard:
         attempts.remove(stamp)
         failures[name].remove(stamp)
+
+
+def throttle(name, stamp, count=True):
+    with guard:
+        if (
+            recent(attempts) >= FAILS_TOTAL
+            or recent(failures.get(name, deque())) >= FAILS_PER_NAME
+        ):
+            fail(429, "Wait a minute before trying again.")
+        if count:
+            reserve(name, stamp)
+
+
+def recovery_code():
+    code = "".join(secrets.choice(CODE_SYMBOLS) for _ in range(20))
+    return "-".join(code[i : i + 4] for i in range(0, 20, 4))
+
+
+def plain(code):
+    return re.sub(r"[\s-]", "", code).upper()
 
 
 def free_bytes(path):
@@ -148,6 +182,8 @@ app.add_middleware(
 async def invalid(req, exc):
     if any(e["loc"] == ("body", "password") for e in exc.errors()):
         return JSONResponse({"detail": "Use a password of 12 to 128 characters."}, 422)
+    if any(e["loc"] == ("body", "retention_days") for e in exc.errors()):
+        return JSONResponse({"detail": "Choose between 30 and 730 days."}, 422)
     return JSONResponse(
         {
             "detail": "Check that you’ve filled in each required field and selected a supported file."
@@ -218,6 +254,34 @@ class Login(BaseModel):
     name: str = Field(pattern=r"^[a-zA-Z0-9_.-]{2,40}$")
     password: str = Field(min_length=12, max_length=128)
     create: bool = False
+
+
+class Recover(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[a-zA-Z0-9_.-]{2,40}$")
+    code: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=12, max_length=128)
+
+
+class NewMember(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[a-zA-Z0-9_.-]{2,40}$")
+    password: str = Field(min_length=12, max_length=128)
+
+
+class Retention(Base):
+    retention_days: int = Field(ge=30, le=730, strict=True)
+
+
+class Confirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=1, max_length=128)
+
+
+class NewPassword(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=12, max_length=128)
 
 
 class Profile(Base):
@@ -307,10 +371,17 @@ def session(request: Request):
         ).fetchone()
 
 
-def auth(request: Request):
+def signed(request: Request):
     person = session(request)
     if not person:
         fail(401, "Sign in to your private workspace.")
+    return person
+
+
+def auth(request: Request):
+    person = signed(request)
+    if person["must_change"]:
+        fail(403, "Choose a new password first.")
     return person
 
 
@@ -343,30 +414,33 @@ def pending(c, upload, owner):
 @app.get("/api/session")
 def me(request: Request):
     p = session(request)
-    return {"name": p["name"] if p else None, "subjects": list(LEXICON)}
+    return {
+        "name": p["name"] if p else None,
+        "role": p["role"] if p else None,
+        "change": bool(p and p["must_change"]),
+        "subjects": list(LEXICON),
+        "consent": CONSENT,
+    }
 
 
 @app.post("/api/session")
 def login(body: Login, request: Request):
     name = body.name.lower()
     stamp = now()
-    with guard:
-        if (
-            recent(attempts) >= FAILS_TOTAL
-            or recent(failures.get(name, deque())) >= FAILS_PER_NAME
-        ):
-            fail(429, "Wait a minute before trying again.")
-        if not body.create:
-            reserve(name, stamp)
+    throttle(name, stamp, not body.create)
+    extra = {"role": "admin", "change": False}
     if body.create:
         hashed = ph.hash(body.password)
-        owner, tenant = uuid.uuid4(), uuid.uuid4()
+        extra["recovery"] = recovery_code()
+        recovery = ph.hash(plain(extra["recovery"]))
+        person = {"id": uuid.uuid4(), "tenant": uuid.uuid4(), "name": body.name}
+        owner, tenant = person["id"], person["tenant"]
         # A solo teacher is a tenant of one; a taken name rolls the new tenant back.
         with db(True, tenant) as c:
             c.execute("insert into tenants(id,name) values(%s,%s)", (tenant, body.name))
             if not c.execute(
-                "insert into users(id,tenant_id,issuer,subject,name,secret,role) values(%s,%s,'local',%s,%s,%s,'admin') on conflict (issuer,subject) do nothing",
-                (owner, tenant, name, body.name, hashed),
+                "insert into users(id,tenant_id,issuer,subject,name,secret,recovery,role) values(%s,%s,'local',%s,%s,%s,%s,'admin') on conflict (issuer,subject) do nothing",
+                (owner, tenant, name, body.name, hashed, recovery),
             ).rowcount:
                 fail(409, "That username is taken. Try another one.")
     else:
@@ -379,21 +453,59 @@ def login(body: Login, request: Request):
                 ph.hash(body.password)
                 fail(401, "Check your username and password.")
             ph.verify(r["secret"], body.password)
-            owner, tenant = r["id"], r["tenant"]
+            person = r
             release(name, stamp)
+            extra = {"role": r["role"], "change": r["must_change"]}
         except VerificationError:
             fail(401, "Check your username and password.")
+    return begin(request, person, {"name": body.name, **extra})
+
+
+def begin(request, person, body):
     secret = secrets.token_urlsafe(32)
-    with db(True, tenant) as c:
+    with db(True, person["tenant"]) as c:
         c.execute(
             "insert into sessions(digest,user_id,tenant_id,expires) values(%s,%s,%s,now()+interval '12 hours')",
-            (digest(secret), owner, tenant),
+            (digest(secret), person["id"], person["tenant"]),
         )
-    res = JSONResponse({"name": body.name})
+        record(c, person, "sign_in")
+    res = JSONResponse(body)
     res.set_cookie(
         cookie(request), secret, httponly=True, samesite="strict", max_age=43200
     )
     return res
+
+
+@app.post("/api/session/recover")
+def recover(body: Recover, request: Request):
+    """One answer for an unknown name, a wrong code and a spent code, at the same cost."""
+    name, stamp = body.name.lower(), now()
+    throttle(name, stamp)
+    with db() as c:
+        r = c.execute("select * from cadence_local_user(%s)", (body.name,)).fetchone()
+    try:
+        if not r or not r["recovery"]:
+            ph.hash(plain(body.code))
+            fail(401, WRONG_CODE)
+        ph.verify(r["recovery"], plain(body.code))
+    except VerificationError:
+        fail(401, WRONG_CODE)
+    release(name, stamp)
+    code = recovery_code()
+    hashed, rotated = ph.hash(body.password), ph.hash(plain(code))
+    with db(True, r["tenant"]) as c:
+        if not c.execute(
+            "update users set secret=%s,recovery=%s,must_change=false where id=%s and recovery=%s",
+            (hashed, rotated, r["id"], r["recovery"]),
+        ).rowcount:
+            fail(401, WRONG_CODE)
+        c.execute("delete from sessions where user_id=%s", (r["id"],))
+        record(c, r, "recovery_used")
+    return begin(
+        request,
+        r,
+        {"name": r["name"], "role": r["role"], "change": False, "recovery": code},
+    )
 
 
 @app.delete("/api/session")
@@ -402,6 +514,7 @@ def logout(request: Request):
     if person:
         with db(True, person["tenant"]) as c:
             c.execute("delete from sessions where digest=%s", (digest(token(request)),))
+            record(c, person, "sign_out")
     live.close(login=digest(token(request)))
     response = JSONResponse({})
     response.delete_cookie(cookie(request))
@@ -432,8 +545,196 @@ def check_queue(c, owner):
 
 
 _AUTH = Depends(auth)
+_SIGNED = Depends(signed)
+
+
+def admin(person=_AUTH):
+    if person["role"] != "admin":
+        fail(403, "Only the workspace admin can do this.")
+    return person
+
+
+_ADMIN = Depends(admin)
 _RECORDING = File()
 _NOTES = File()
+
+
+def check_password(person, password, wrong):
+    """Throttled like sign-in, so a borrowed session cannot be used to guess the password."""
+    name, stamp = person["name"].lower(), now()
+    throttle(name, stamp)
+    with db(tenant=person["tenant"]) as c:
+        r = c.execute(
+            "select secret,recovery from users where id=%s", (person["id"],)
+        ).fetchone()
+    try:
+        ph.verify(r["secret"], password)
+    except VerificationError:
+        fail(403, wrong)
+    release(name, stamp)
+    return r
+
+
+@app.post("/api/account/password")
+def change_password(body: NewPassword, request: Request, person=_SIGNED):
+    if body.password == body.current:
+        fail(422, "Choose a password different from your current one.")
+    old = check_password(person, body.current, "Check your current password.")
+    hashed = ph.hash(body.password)
+    # An account an admin created has no code until its owner picks a password.
+    code = None if old["recovery"] else recovery_code()
+    recovery = ph.hash(plain(code)) if code else old["recovery"]
+    with db(True, person["tenant"]) as c:
+        # Comparing the old hash makes two concurrent changes settle on one password.
+        if not c.execute(
+            "update users set secret=%s,recovery=%s,must_change=false where id=%s and secret=%s",
+            (hashed, recovery, person["id"], old["secret"]),
+        ).rowcount:
+            fail(409, "Your password was changed in another window. Sign in again.")
+        c.execute(
+            "delete from sessions where user_id=%s and digest<>%s",
+            (person["id"], digest(token(request))),
+        )
+        record(c, person, "password_changed")
+    return {"recovery": code} if code else {}
+
+
+def remove_member(c, uid):
+    """Sign the member out and hand their lessons to the sweeper, which deletes the account after."""
+    removed = c.execute(
+        "update users set state='deleting' where id=%s and state='active' returning name",
+        (uid,),
+    ).fetchone()
+    if not removed:
+        fail(404, "Member unavailable.")
+    c.execute("delete from sessions where user_id=%s", (uid,))
+    # Jobs before lessons, the order the worker locks them in.
+    c.execute(
+        "update jobs set state='cancelled',lease_until=null,updated=now()"
+        " where state in ('queued','running') and lesson_id in (select id from lessons where owner_id=%s)",
+        (uid,),
+    )
+    c.execute(
+        "update lessons set state='deleting' where owner_id=%s and state<>'deleting'",
+        (uid,),
+    )
+    return removed["name"]
+
+
+def remove_workspace(c, tenant):
+    c.execute("update tenants set state='deleting' where id=%s", (tenant,))
+    c.execute(
+        "update users set state='deleting' where tenant_id=%s and state='active'",
+        (tenant,),
+    )
+    c.execute("delete from sessions where tenant_id=%s", (tenant,))
+    c.execute(
+        "update jobs set state='cancelled',lease_until=null,updated=now()"
+        " where tenant_id=%s and state in ('queued','running')",
+        (tenant,),
+    )
+    c.execute(
+        "update lessons set state='deleting' where tenant_id=%s and state<>'deleting'",
+        (tenant,),
+    )
+
+
+def gone(request):
+    live.close(login=digest(token(request)))
+    response = JSONResponse({"queued": True})
+    response.delete_cookie(cookie(request))
+    return response
+
+
+@app.delete("/api/account")
+def delete_account(body: Confirm, request: Request, person=_AUTH):
+    check_password(person, body.password, "Check your password.")
+    with db(True, person["tenant"]) as c:
+        if person["role"] != "admin":
+            name = remove_member(c, person["id"])
+            record(c, person, "account_deleted", person["id"], name=name)
+        elif c.execute(
+            "select 1 from users where state='active' and id<>%s limit 1",
+            (person["id"],),
+        ).fetchone():
+            fail(
+                409,
+                "Remove the other members first, or delete the whole workspace.",
+            )
+        else:
+            remove_workspace(c, person["tenant"])
+    return gone(request)
+
+
+@app.delete("/api/workspace")
+def delete_workspace(body: Confirm, request: Request, person=_ADMIN):
+    check_password(person, body.password, "Check your password.")
+    with db(True, person["tenant"]) as c:
+        remove_workspace(c, person["tenant"])
+    return gone(request)
+
+
+WORKSPACE = "select name,retention_days,raw_retention_hours from tenants where id=%s"
+
+
+@app.get("/api/workspace")
+def workspace(person=_AUTH):
+    with db(tenant=person["tenant"]) as c:
+        return c.execute(WORKSPACE, (person["tenant"],)).fetchone()
+
+
+@app.patch("/api/workspace")
+def set_retention(body: Retention, person=_ADMIN):
+    with db(True, person["tenant"]) as c:
+        old = c.execute(
+            "select retention_days from tenants where id=%s for update",
+            (person["tenant"],),
+        ).fetchone()["retention_days"]
+        c.execute(
+            "update tenants set retention_days=%s where id=%s",
+            (body.retention_days, person["tenant"]),
+        )
+        record(c, person, "retention_changed", before=old, after=body.retention_days)
+        return c.execute(WORKSPACE, (person["tenant"],)).fetchone()
+
+
+MEMBER = "select id::text id,name,role,must_change pending,extract(epoch from created)::bigint created from users"
+
+
+@app.get("/api/members")
+def members(person=_ADMIN, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0):
+    with db(tenant=person["tenant"]) as c:
+        rows = c.execute(
+            MEMBER
+            + " where state='active' order by users.created,users.id limit 51 offset %s",
+            (offset,),
+        ).fetchall()
+    return {"items": rows[:50], "more": len(rows) > 50}
+
+
+@app.post("/api/members", status_code=201)
+def add_member(body: NewMember, person=_ADMIN):
+    uid = uuid.uuid4()
+    hashed = ph.hash(body.password)
+    with db(True, person["tenant"]) as c:
+        if not c.execute(
+            "insert into users(id,tenant_id,issuer,subject,name,secret,role,must_change) values(%s,%s,'local',%s,%s,%s,'teacher',true) on conflict (issuer,subject) do nothing",
+            (uid, person["tenant"], body.name.lower(), body.name, hashed),
+        ).rowcount:
+            fail(409, "That username is taken. Try another one.")
+        record(c, person, "member_created", uid, name=body.name)
+        return c.execute(MEMBER + " where id=%s", (uid,)).fetchone()
+
+
+@app.delete("/api/members/{uid}")
+def drop_member(uid: str, person=_ADMIN):
+    if not data.is_id(uid):
+        fail(404, "Member unavailable.")
+    if uid == str(person["id"]):
+        fail(409, "To remove your own account, use Delete account.")
+    with db(True, person["tenant"]) as c:
+        record(c, person, "member_removed", uid, name=remove_member(c, uid))
+    return {"queued": True}
 
 
 @app.get("/api/upload/space")
@@ -496,7 +797,7 @@ def upload(
                 return r
             check_queue(c, owner)
             c.execute(
-                "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile,media) values(%s,%s,%s,%s,'queued','Queued',%s,%s)",
+                "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile,media,consent,consented) values(%s,%s,%s,%s,'queued','Queued',%s,%s,%s,now())",
                 (
                     uid,
                     tenant,
@@ -504,9 +805,11 @@ def upload(
                     key,
                     Jsonb(p.model_dump()),
                     Jsonb({"upload": raw, "bytes": size, "duration": duration}),
+                    CONSENT,
                 ),
             )
             queue.enqueue(c, tenant, uid)
+            record(c, owner, "upload", uid)
         keep = True
         return {"id": str(uid)}
     finally:
@@ -597,9 +900,10 @@ def plan_checkin(
 @app.get("/api/lesson/{uid}/setup")
 def setup(uid: str, owner=_AUTH):
     """What a lesson without a report can show: its profile and the replies so far."""
-    with db(tenant=owner["tenant"]) as c:
+    with db(True, owner["tenant"]) as c:
         r = lesson(c, uid, owner)
         replies = lesson_replies(c, uid)
+        record(c, owner, "lesson_viewed", uid)
     return {"id": uid, "rev": r["rev"], "profile": r["profile"], "replies": replies}
 
 
@@ -642,15 +946,18 @@ def attach(
             takes_recording(c, r, p)
             check_queue(c, owner)
             c.execute(
-                "update lessons set state='queued',stage='Queued',progress=0,attempt=0,failure=null,request=%s,profile=%s,media=%s,rev=rev+1 where id=%s",
+                # Retention counts from the recording, as it does for a lesson uploaded directly.
+                "update lessons set state='queued',stage='Queued',progress=0,attempt=0,failure=null,created=now(),request=%s,profile=%s,media=%s,consent=%s,consented=now(),rev=rev+1 where id=%s",
                 (
                     key,
                     Jsonb(p),
                     Jsonb({"upload": raw, "bytes": size, "duration": duration}),
+                    CONSENT,
                     uid,
                 ),
             )
             queue.enqueue(c, tenant, uid)
+            record(c, owner, "upload", uid)
         keep = True
     finally:
         if not keep:
@@ -774,17 +1081,19 @@ def complete_upload(
             return r
         check_queue(c, owner)
         if not c.execute(
-            "update lessons set state='queued',stage='Queued',request=%s,profile=%s,created=now(),media=(media-'multipart')||%s where id=%s and owner_id=%s and state='uploading'",
+            "update lessons set state='queued',stage='Queued',request=%s,profile=%s,created=now(),media=(media-'multipart')||%s,consent=%s,consented=now() where id=%s and owner_id=%s and state='uploading'",
             (
                 key,
                 Jsonb(p.model_dump()),
                 Jsonb({"bytes": size, "duration": duration}),
+                CONSENT,
                 upload,
                 owner["id"],
             ),
         ).rowcount:
             fail(404, "Upload unavailable.")
         queue.enqueue(c, tenant, upload)
+        record(c, owner, "upload", upload)
     return {"id": upload}
 
 
@@ -870,7 +1179,11 @@ def demo():
 def get_lesson(uid: str, request: Request):
     if uid == "example":
         return demo()
-    return detail(uid, auth(request))
+    owner = auth(request)
+    doc = detail(uid, owner)
+    with db(True, owner["tenant"]) as c:
+        record(c, owner, "lesson_viewed", uid)
+    return doc
 
 
 def lesson_replies(c, uid):
@@ -1028,6 +1341,7 @@ def remove(uid: str, owner=_AUTH):
             queue.cancel(c, uid)
         lesson(c, uid, owner)
         c.execute("update lessons set state='deleting' where id=%s", (uid,))
+        record(c, owner, "lesson_deleted", uid)
     live.close(uid=uid)
     return {"queued": True}
 
@@ -1187,9 +1501,15 @@ def room_status(owner=_AUTH):
     return live.status(owner)
 
 
+def checking_in(uid):
+    room = live.current
+    return bool(room and room.uid == uid)
+
+
 @app.post("/api/lesson/{uid}/live")
 def open_room(uid: str, request: Request, body: StartRoom, owner=_AUTH):
-    return live.start(
+    already = checking_in(uid)
+    status = live.start(
         owner,
         digest(token(request)),
         uid,
@@ -1197,14 +1517,47 @@ def open_room(uid: str, request: Request, body: StartRoom, owner=_AUTH):
         body.rev,
         Reply,
     )
+    if not already:
+        with db(True, owner["tenant"]) as c:
+            record(c, owner, "checkin_started", uid)
+    return status
 
 
 @app.delete("/api/lesson/{uid}/live")
 def close_room(uid: str, owner=_AUTH):
     with db(tenant=owner["tenant"]) as c:
         lesson(c, uid, owner)
-    live.close(uid=uid)
+    if checking_in(uid):
+        live.close(uid=uid)
+        with db(True, owner["tenant"]) as c:
+            record(c, owner, "checkin_stopped", uid)
     return {"active": False}
+
+
+class Export(Base):
+    kind: Literal["report", "script", "captions"]
+
+
+@app.post("/api/lesson/{uid}/export")
+def exported(uid: str, b: Export, owner=_AUTH):
+    """Exports are built in the browser, which reports each one here for the audit log."""
+    with db(True, owner["tenant"]) as c:
+        lesson(c, uid, owner)
+        record(c, owner, "export", uid, kind=b.kind)
+    return {}
+
+
+@app.get("/api/audit")
+def audit(
+    person=_ADMIN, before: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None
+):
+    with db(tenant=person["tenant"]) as c:
+        rows = c.execute(
+            """select id,extract(epoch from at)::bigint at,actor,action,target::text target,detail from audit
+            where %s::bigint is null or id<%s order by id desc limit 51""",
+            (before, before),
+        ).fetchall()
+    return {"items": rows[:50], "next": rows[49]["id"] if len(rows) > 50 else None}
 
 
 @app.get("/health")

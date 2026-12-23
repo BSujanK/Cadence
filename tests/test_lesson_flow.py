@@ -262,6 +262,9 @@ def test_recording_added_after_a_check_in_keeps_its_replies(
     body = clip(tmp_path / "class.mp4", "color=size=64x64:rate=5", 3)
     changed = attach(client, uid, body, question="", choices=[], checkTerm="")
     assert changed.status_code == 409
+    admin.execute(
+        "update lessons set created=now()-interval '300 days' where id=%s", (uid,)
+    )
     assert attach(client, uid, body).json() == {"id": uid}
     assert attach(client, uid, body).json() == {"id": uid}
     second = attach(client, uid, body, "recording-added-2")
@@ -273,6 +276,18 @@ def test_recording_added_after_a_check_in_keeps_its_replies(
     jobs = admin.execute("select state from jobs where lesson_id=%s", (uid,))
     assert jobs.fetchall() == [{"state": "queued"}]
     assert len(list(data.store.root.rglob("upload-*"))) == 1
+    kept = admin.execute(
+        "select consent,consented is not null agreed,created>now()-interval '1 day' recent from lessons where id=%s",
+        (uid,),
+    ).fetchone()
+    assert kept == {"consent": main.CONSENT, "agreed": True, "recent": True}
+    logged = admin.execute("select action from audit where target=%s", (uid,))
+    assert {r["action"] for r in logged.fetchall()} >= {"upload", "checkin_started"}
+    client.get(f"/api/lesson/{uid}/setup")
+    viewed = admin.execute(
+        "select 1 from audit where target=%s and action='lesson_viewed'", (uid,)
+    )
+    assert viewed.fetchone()
 
 
 @pytest.mark.usefixtures("parked")
@@ -396,11 +411,11 @@ def test_lesson_flow_migration_goes_down_and_up(database):
         where table_name='lessons' order by column_name"""
     try:
         url = on(admin, name)
-        migrate(url, "0003")
+        migrate(url, "0004")
         with psycopg.connect(url) as c:
             before = c.execute(added).fetchall()
         migrate(url)
-        migrate(url, "0003", down=True)
+        migrate(url, "0004", down=True)
         with psycopg.connect(url) as c:
             assert c.execute(added).fetchall() == before
         migrate(url)
