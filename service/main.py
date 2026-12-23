@@ -24,6 +24,7 @@ from fastapi import (
     Form,
     Header,
     HTTPException,
+    Path,
     Query,
     Request,
     UploadFile,
@@ -295,6 +296,7 @@ class Part(Base):
     etag: str = Field(min_length=1, max_length=80)
 
 
+Flag = Annotated[str, Path(pattern="^[0-9a-f]{64}$")]
 PARTS = TypeAdapter(Annotated[list[Part], Field(min_length=1, max_length=10000)])
 
 
@@ -879,6 +881,35 @@ def detail(uid, owner):
     return build(uid, r["rev"], r["profile"], r["report"], replies, votes, prefs)
 
 
+def flag_key(item):
+    """Names a conflict by what was said and the statement it was checked against."""
+    return hashlib.sha256(
+        (item["text"] + "\n" + item["reference"]).encode()
+    ).hexdigest()
+
+
+@app.put("/api/lesson/{uid}/dismissed/{flag}")
+def dismiss(uid: str, flag: Flag, owner=_AUTH):
+    with db(True, owner["tenant"]) as c:
+        lesson(c, uid, owner)
+        c.execute(
+            "update lessons set dismissed=array_append(array_remove(dismissed,%s),%s) where id=%s",
+            (flag, flag, uid),
+        )
+    return {"dismissed": True}
+
+
+@app.delete("/api/lesson/{uid}/dismissed/{flag}")
+def restore(uid: str, flag: Flag, owner=_AUTH):
+    with db(True, owner["tenant"]) as c:
+        lesson(c, uid, owner)
+        c.execute(
+            "update lessons set dismissed=array_remove(dismissed,%s) where id=%s",
+            (flag, uid),
+        )
+    return {"dismissed": False}
+
+
 @app.get("/api/lesson/{uid}/simplify")
 def simplify(uid: str, request: Request, rev: int, start: int = 0):
     # No caller-provided transcript, references, or raw model prompts.
@@ -927,12 +958,17 @@ def simplify(uid: str, request: Request, rev: int, start: int = 0):
             items.append(cached[index])
         cursor = index + 1
     with db(True, owner["tenant"]) as c:
-        if lesson(c, uid, owner)["rev"] != rev:
+        row = lesson(c, uid, owner)
+        if row["rev"] != rev:
             fail(409, "The lesson has changed. Open it again.")
         c.cursor().executemany(
             "insert into explanations(lesson_id,tenant_id,position,body) values(%s,%s,%s,%s) on conflict do nothing",
             generated,
         )
+    for n, item in enumerate(items):
+        if item.get("conflict"):
+            key = flag_key(item)
+            items[n] = {**item, "flag": key, "dismissed": key in row["dismissed"]}
     return {**response, "items": items, "next": cursor}
 
 

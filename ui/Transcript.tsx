@@ -448,8 +448,7 @@ export function Transcript({
           ? "Speech checked automatically. "
           : "Automatic transcript. "}
         Select a time to listen.
-        {rows.some((r) => r.unsure.length > 0) &&
-          " Dotted words may be wrong."}
+        {rows.some((r) => r.unsure.length > 0) && " Dotted words may be wrong."}
       </div>
     </div>
   );

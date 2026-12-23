@@ -8,8 +8,9 @@ from urllib.request import url2pathname
 import httpx
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
-from service import data, live, main, signals
+from service import data, explain, live, main, signals
 from tests.conftest import create, drop, migrate, on
 from tests.test_pipeline import home, job, lesson, row  # noqa: F401
 from tests.test_studio import client, insert, register, upload  # noqa: F401
@@ -323,6 +324,60 @@ def test_a_correction_that_cannot_apply_changes_nothing(client, rev, item, statu
     before = client.get("/api/lesson/" + uid).json()
     assert correct(client, uid, rev, item).status_code == status
     assert client.get("/api/lesson/" + uid).json() == before
+
+
+def cache_flag(c, admin, uid, reference="Water molecules are polar."):
+    """Store suggestions as if the models had run: one accuracy conflict, nothing else."""
+    report = c.get("/api/lesson/" + uid).json()["report"]
+    item = {
+        "index": 0,
+        "t": 0.0,
+        "text": "Water has no charge.",
+        "draft": "Water has no charge.",
+        "source": "Your notes",
+        "reference": reference,
+        "corrected": None,
+        "conflict": 0.97,
+        "reasons": {"Accuracy": "This may disagree with your notes."},
+    }
+    admin.execute("delete from explanations where lesson_id=%s", (uid,))
+    for position in range(len(explain.units(report))):
+        admin.execute(
+            "insert into explanations(lesson_id,tenant_id,position,body) select id,tenant_id,%s,%s from lessons where id=%s",
+            (position, Jsonb(item if position == 0 else None), uid),
+        )
+
+
+def flagged(c, uid):
+    [item] = c.get(f"/api/lesson/{uid}/simplify?rev=1").json()["items"]
+    return item
+
+
+def test_a_dismissed_conflict_stays_dismissed_until_undone(client, admin):  # noqa: F811
+    uid = insert(client)
+    cache_flag(client, admin, uid)
+    first = flagged(client, uid)
+    assert first["dismissed"] is False
+    url = f"/api/lesson/{uid}/dismissed/{first['flag']}"
+    assert client.put(url).json() == {"dismissed": True}
+    assert client.put(url).status_code == 200
+    cache_flag(client, admin, uid)
+    assert flagged(client, uid)["dismissed"] is True
+    assert client.delete(url).json() == {"dismissed": False}
+    assert flagged(client, uid)["dismissed"] is False
+
+
+def test_a_conflict_with_another_statement_is_flagged_again(client, admin):  # noqa: F811
+    uid = insert(client)
+    cache_flag(client, admin, uid)
+    client.put(f"/api/lesson/{uid}/dismissed/{flagged(client, uid)['flag']}")
+    cache_flag(client, admin, uid, reference="Water carries partial charges.")
+    assert flagged(client, uid)["dismissed"] is False
+
+
+def test_only_a_flag_name_can_be_dismissed(client):  # noqa: F811
+    uid = insert(client)
+    assert client.put(f"/api/lesson/{uid}/dismissed/anything").status_code == 422
 
 
 def test_lesson_flow_migration_goes_down_and_up(database):

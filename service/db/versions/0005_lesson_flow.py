@@ -1,4 +1,4 @@
-"""Why a lesson failed, and lessons that wait for a recording.
+"""Why a lesson failed, lessons that wait for a recording, and dismissed flags.
 
 Revision ID: 0005
 Revises: 0003
@@ -25,10 +25,12 @@ def allow(states):
 def upgrade():
     op.execute("alter table lessons add column failure text")
     allow(STATES + ",'planned'")
+    op.execute("alter table lessons add column dismissed text[] not null default '{}'")
 
 
 def downgrade():
     # The older service has no planned state; a failed lesson keeps the replies it collected.
     op.execute("update lessons set state='failed' where state='planned'")
     allow(STATES)
+    op.execute("alter table lessons drop column dismissed")
     op.execute("alter table lessons drop column failure")

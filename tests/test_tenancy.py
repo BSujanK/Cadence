@@ -53,6 +53,8 @@ def test_other_tenant_gets_404_from_every_lesson_endpoint(
         ),
         ("DELETE", f"/api/uploads/{upload}", {}),
         ("GET", base + "/setup", {}),
+        ("PUT", base + "/dismissed/" + "0" * 64, {}),
+        ("DELETE", base + "/dismissed/" + "0" * 64, {}),
         (
             "PATCH",
             base + "/transcript",
