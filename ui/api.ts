@@ -52,6 +52,7 @@ export type Tip = {
   why: string;
   id: string;
   term: string;
+  top?: boolean;
 };
 export type Reply = {
   id: string;

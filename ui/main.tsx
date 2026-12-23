@@ -182,6 +182,7 @@ function App() {
     [menu, toggle] = useState(false);
   const [intent, want] = useState<Dialog | Page>();
   const [openReplies, preferReplies] = useState(false);
+  const [allTips, showAllTips] = useState(false);
   const [alerts, setAlerts] = useState(() => window.Notification?.permission);
   const working = useRef(new Set<string>());
   const player = useRef<HTMLVideoElement>(null),
@@ -305,6 +306,7 @@ function App() {
     setTab("Coach");
     choose("All");
     highlight("");
+    showAllTips(false);
     route("Studio");
   }
   useEffect(() => {
@@ -498,6 +500,8 @@ function App() {
     function rCards() {
       return d.cards.filter((c) => filter === "All" || c.kind === filter);
     }
+    const first = d.cards.filter((c, i) => c.top ?? i < 5);
+    const shown = filter === "All" && !allTips ? first : tips;
     return (
       <>
         <div className="between sectionTitle">
@@ -530,7 +534,7 @@ function App() {
           initial={{ opacity: 0, y: 5 }}
           animate={{ opacity: 1, y: 0 }}
         >
-          {tips.map((c, i) => {
+          {shown.map((c, i) => {
             const Icon = categories[c.kind];
             const isOpen = focus ? focus === c.id : i === 0;
             const student =
@@ -611,6 +615,11 @@ function App() {
               </article>
             );
           })}
+          {filter === "All" && tips.length > first.length && (
+            <button className="lineBtn" onClick={() => showAllTips(!allTips)}>
+              {allTips ? "Show fewer" : "Show all " + tips.length}
+            </button>
+          )}
           {!tips.length && (
             <div className="box">
               <h3>No matching observation</h3>
