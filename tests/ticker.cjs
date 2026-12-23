@@ -31,6 +31,17 @@ const base = "http://127.0.0.1:8937";
       await page.goto(base);
       const tape = page.locator(".tape");
       await tape.waitFor();
+      if (!mobile) {
+        // Animation is off until the teacher turns it on, which leaves the
+        // tape as a scrollable list.
+        assert.equal(
+          await tape.evaluate((el) => getComputedStyle(el).overflowX),
+          "auto",
+        );
+        await page
+          .getByRole("button", { name: "Enable animation", exact: true })
+          .click();
+      }
       await page.evaluate(() => document.fonts.ready);
       await tape.evaluate((el) => el.scrollIntoView({ block: "center" }));
       await page.waitForTimeout(600);

@@ -68,6 +68,8 @@ const base = "http://127.0.0.1:8937";
         await p.fill("[name=name]", "picker_" + Date.now());
         await p.fill("[name=pass]", crypto.randomUUID());
         await p.locator("dialog .primary").click();
+        await p.getByLabel("I’ve saved this code somewhere safe.").check();
+        await p.getByRole("button", { name: "Continue", exact: true }).click();
         await p.locator(".drop").waitFor();
         const subject = p.getByRole("combobox", { name: /^Subject/ });
         await subject.fill("Marine biology");

@@ -52,11 +52,13 @@ const base = "http://127.0.0.1:8937";
     await p.fill("[name=name]", "test_" + Date.now());
     await p.fill("[name=pass]", crypto.randomUUID());
     await p.locator("dialog .primary").click();
+    await p.getByLabel("I’ve saved this code somewhere safe.").check();
+    await click("Continue");
     await p.waitForSelector(".drop");
     await snap("upload");
     await p.setInputFiles("input[type=file]", "work/fixture.mp4");
     await p.fill('[placeholder="Grade 9 · Section A"]', "QA");
-    await p.locator("summary").first().click();
+    await p.locator("dialog[open] summary").first().click();
     await p
       .locator("textarea")
       .first()
@@ -65,7 +67,7 @@ const base = "http://127.0.0.1:8937";
       .locator("textarea")
       .last()
       .fill("Surface tension makes small water droplets round.");
-    await p.locator("summary").last().click();
+    await p.locator("dialog[open] summary").last().click();
     await p
       .getByPlaceholder("Can students use the idea in a new situation?")
       .fill("Which force acts here?");
