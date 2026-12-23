@@ -1046,9 +1046,15 @@ function App() {
           <h1>{job?.profile.title || "Preparing your lesson"}</h1>
           <h3 role="status">{job?.stage || "Checking queue"}</h3>
           {job?.state === "failed" ? (
-            <button className="primary" onClick={() => retry(job.id)}>
-              Retry
-            </button>
+            job.retryable ? (
+              <button className="primary" onClick={() => retry(job.id)}>
+                Retry
+              </button>
+            ) : (
+              <button className="primary" onClick={() => open("New lesson")}>
+                Choose another recording
+              </button>
+            )
           ) : (
             <>
               <progress value={job?.progress || 0} max={100} />
@@ -1397,10 +1403,15 @@ function App() {
               ) : (
                 <div className="wrap">
                   {x.state === "failed" ? (
-                    <button onClick={() => retry(x.id)}>
-                      <RotateCcw />
-                      Retry
-                    </button>
+                    <>
+                      <small>{x.stage}</small>
+                      {x.retryable && (
+                        <button onClick={() => retry(x.id)}>
+                          <RotateCcw />
+                          Retry
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <small>
                       {x.state === "ready"

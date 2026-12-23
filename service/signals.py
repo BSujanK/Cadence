@@ -14,14 +14,23 @@ import av
 import imageio_ffmpeg
 import numpy as np
 
+from .failures import MAX_PIXELS, MAX_SECONDS, Failure
 from .text import ROOT
 
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 FPS = 5
-MAX = 5400
 
 
 def probe(src):
+    try:
+        return measure(src)
+    except Failure:
+        raise
+    except (av.error.FFmpegError, ValueError):
+        raise Failure("unreadable") from None
+
+
+def measure(src):
     with open(src, "rb") as fh:
         magic = fh.read(12)
     fmt = (
@@ -32,12 +41,12 @@ def probe(src):
         else None
     )
     if not fmt:
-        raise ValueError("Unsupported file")
+        raise Failure("unreadable")
     with av.open(
         str(src), format=fmt, options={"protocol_whitelist": "file"}
     ) as stream:
         if not stream.streams.video:
-            raise ValueError("Missing video or duration")
+            raise Failure("unreadable")
         v = stream.streams.video[0]
         d = stream.duration / av.time_base if stream.duration else 0
         video = float(v.duration * v.time_base) if v.duration else d
@@ -49,66 +58,72 @@ def probe(src):
                 if packet.pts is not None:
                     end = max(end, packet.pts + (packet.duration or 0))
             d = video = float(end * v.time_base)
-        if not 1 <= d <= MAX or not 0 < v.width * v.height <= 9000000:
-            raise ValueError("Outside size limits")
+        if not d or v.width * v.height <= 0:
+            raise Failure("unreadable")
+        if d > MAX_SECONDS:
+            raise Failure("too_long", seconds=round(float(d)))
+        if d < 1:
+            raise Failure("too_short")
+        if v.width * v.height > MAX_PIXELS:
+            raise Failure("too_large", width=v.width, height=v.height)
         return fmt, float(d), bool(stream.streams.audio), float(video)
 
 
 def convert(src, dest):
     fmt, length, *_ = probe(src)
     tmp = dest.with_suffix(".tmp.mp4")
-    subprocess.run(
-        [
-            FF,
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-y",
-            "-protocol_whitelist",
-            "file",
-            "-f",
-            fmt,
-            "-i",
-            str(src),
-            "-map",
-            "0:v:0",
-            "-map",
-            "0:a:0?",
-            "-map_metadata",
-            "-1",
-            "-sn",
-            "-dn",
-            "-t",
-            str(min(MAX, length + 0.25)),
-            "-vf",
-            "scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-threads",
-            "3",
-            "-crf",
-            "22",
-            "-preset",
-            "veryfast",
-            "-r",
-            "24",
-            "-c:a",
-            "aac",
-            "-ac",
-            "1",
-            "-ar",
-            "44100",
-            "-movflags",
-            "+faststart",
-            str(tmp),
-        ],
-        check=True,
-        timeout=5400,
-    )
+    command = [
+        FF,
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-y",
+        "-protocol_whitelist",
+        "file",
+        "-f",
+        fmt,
+        "-i",
+        str(src),
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-map_metadata",
+        "-1",
+        "-sn",
+        "-dn",
+        "-t",
+        str(min(MAX_SECONDS, length + 0.25)),
+        "-vf",
+        "scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-threads",
+        "3",
+        "-crf",
+        "22",
+        "-preset",
+        "veryfast",
+        "-r",
+        "24",
+        "-c:a",
+        "aac",
+        "-ac",
+        "1",
+        "-ar",
+        "44100",
+        "-movflags",
+        "+faststart",
+        str(tmp),
+    ]
+    try:
+        subprocess.run(command, check=True, timeout=5400)
+    except subprocess.CalledProcessError:
+        raise Failure("unreadable") from None
     if abs(probe(tmp)[1] - length) > 2:
-        raise ValueError("Incomplete conversion")
+        raise Failure("unreadable")
     tmp.replace(dest)
 
 
@@ -546,14 +561,12 @@ def run(path, region, progress, hints=""):
                 "We couldn’t check hand movements. If this keeps happening, run Setup.cmd again."
             )
     if not (has_audio or region == "off" or result["gestures"]["visible"]):
-        raise ValueError("No usable signals")
+        raise Failure("no_signals")
     result["runtime"] = round(time.monotonic() - started, 1)
     return result
 
 
-if __name__ == "__main__":
-    folder = Path(sys.argv[1])
-
+def analyze(folder, region, hints):
     def progress(stage, value):
         print(json.dumps([stage, value]), flush=True)
 
@@ -561,10 +574,25 @@ if __name__ == "__main__":
     if not dest.exists():
         progress("Preparing video", 4)
         convert(folder / "input", dest)
-    report = run(
-        dest,
-        sys.argv[2],
-        progress,
-        sys.stdin.buffer.read(1800).decode("utf8", "ignore"),
-    )
+    report = run(dest, region, progress, hints)
     (folder / "result.tmp").write_text(json.dumps(report), encoding="utf8")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--probe":
+        try:
+            print(json.dumps({"duration": probe(sys.argv[2])[1]}))
+        except Failure as e:
+            print(json.dumps(e.record()))
+        sys.exit()
+    folder = Path(sys.argv[1])
+    try:
+        analyze(
+            folder,
+            sys.argv[2],
+            sys.stdin.buffer.read(1800).decode("utf8", "ignore"),
+        )
+    except (Failure, subprocess.TimeoutExpired) as e:
+        failure = e if isinstance(e, Failure) else Failure("timeout")
+        (folder / "failure").write_text(json.dumps(failure.record()), encoding="utf8")
+        sys.exit(1)

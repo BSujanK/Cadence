@@ -3,6 +3,7 @@ import json
 import logging
 import secrets
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -44,6 +45,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import data, explain, live, queue, storage
 from .coach import LEXICON, enrich, plan
 from .data import db, now
+from .failures import Failure, message, retryable
 from .text import ROOT, sentiment
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -54,6 +56,7 @@ failures = {}
 guard = threading.Lock()
 CAP = 2 * 1024**3
 PART = 8 * 1024**2
+PROBE_SECONDS = 120
 NO_SPACE = "Free up space for the video plus another 4 GB on this computer."
 FAILS_PER_NAME = 10
 FAILS_TOTAL = 100
@@ -423,6 +426,33 @@ def upload_space(size: Annotated[int, Query(ge=0, le=CAP)], owner=_AUTH):
     return {"ok": ok, "detail": None if ok else NO_SPACE}
 
 
+def measure(path):
+    """The video's length, read in its own process as analysis is, so a hostile file cannot take the service down."""
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "service.signals", "--probe", str(path)],
+            capture_output=True,
+            cwd=ROOT,
+            timeout=PROBE_SECONDS,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired:
+        fail(
+            503,
+            "Checking this video took too long. Try again when the computer is less busy.",
+        )
+    try:
+        found = json.loads(done.stdout)
+    except ValueError:
+        logger.warning("probe_error code=%s", done.returncode)
+        found = Failure("unreadable").record()
+    if "reason" in found:
+        status = 415 if found["reason"] == "unreadable" else 422
+        fail(status, message(Failure(**found)))
+    return round(found["duration"], 2)
+
+
 @app.post("/api/upload", status_code=202)
 def upload(
     profile: str = Form(),
@@ -456,7 +486,12 @@ def upload(
     raw = f"{tenant}/{uid}/upload"
     keep = False
     try:
-        data.store.put(raw, recording.file)
+        with data.scratch_folder() as folder:
+            with open(folder / "input", "wb") as out:
+                shutil.copyfileobj(recording.file, out, 1024 * 1024)
+            duration = measure(folder / "input")
+            with open(folder / "input", "rb") as f:
+                data.store.put(raw, f)
         with db(True, tenant) as c:
             serialize(c, owner)
             r = earlier(c, owner, key)
@@ -471,7 +506,7 @@ def upload(
                     owner["id"],
                     key,
                     Jsonb(p.model_dump()),
-                    Jsonb({"upload": raw, "bytes": size}),
+                    Jsonb({"upload": raw, "bytes": size, "duration": duration}),
                 ),
             )
             queue.enqueue(c, tenant, uid)
@@ -579,6 +614,15 @@ def complete_upload(
         if size > CAP:
             fail(413, "Use a file up to 2 GB.")
         fail(415, "Use MP4, MOV or WebM.")
+    with data.scratch_folder() as folder:
+        data.store.get(raw, folder / "input")
+        try:
+            duration = measure(folder / "input")
+        except HTTPException as e:
+            # A timed out check says nothing about the file, so completing again may work.
+            if e.status_code != 503:
+                discard(tenant, upload)
+            raise
     with db(True, tenant) as c:
         serialize(c, owner)
         r = earlier(c, owner, key)
@@ -587,7 +631,13 @@ def complete_upload(
         check_queue(c, owner)
         if not c.execute(
             "update lessons set state='queued',stage='Queued',request=%s,profile=%s,created=now(),media=(media-'multipart')||%s where id=%s and owner_id=%s and state='uploading'",
-            (key, Jsonb(p.model_dump()), Jsonb({"bytes": size}), upload, owner["id"]),
+            (
+                key,
+                Jsonb(p.model_dump()),
+                Jsonb({"bytes": size, "duration": duration}),
+                upload,
+                owner["id"],
+            ),
         ).rowcount:
             fail(404, "Upload unavailable.")
         queue.enqueue(c, tenant, upload)
@@ -616,7 +666,7 @@ def listing(owner=_AUTH, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0):
     with db(tenant=owner["tenant"]) as c:
         rows = c.execute(
             """select id::text id,extract(epoch from created)::bigint created,state,progress,stage,profile,
-            report->'duration' duration,report->'voice'->'span' span,report->'rate' rate,report->'visibility' visibility,
+            failure,report->'duration' duration,report->'voice'->'span' span,report->'rate' rate,report->'visibility' visibility,
             (select count(*) from replies r where r.lesson_id=l.id) replies,
             (select count(*) from replies r where r.lesson_id=l.id and (r.body->>'clarity')::int>=4) clear,
             (select count(*) from replies r where r.lesson_id=l.id and r.body->>'answer' is not null) attempts,
@@ -624,6 +674,8 @@ def listing(owner=_AUTH, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0):
             from lessons l where owner_id=%s and state not in ('deleting','uploading') order by l.created desc,l.id desc limit 51 offset %s""",
             (owner["id"], offset),
         ).fetchall()
+    for row in rows:
+        row["retryable"] = retryable(row.pop("failure"))
     return {"items": rows[:50], "more": len(rows) > 50}
 
 
@@ -792,11 +844,14 @@ def remove(uid: str, owner=_AUTH):
 def retry(uid: str, owner=_AUTH):
     with db(True, owner["tenant"]) as c:
         serialize(c, owner)
-        if lesson(c, uid, owner)["state"] != "failed":
+        r = lesson(c, uid, owner)
+        if r["state"] != "failed":
             fail(409, "Only failed lessons can be retried.")
+        if not retryable(r["failure"]):
+            fail(409, "Trying again will not help with this recording. Upload another.")
         check_queue(c, owner)
         c.execute(
-            "update lessons set state='queued',stage='Queued',progress=0,attempt=0 where id=%s",
+            "update lessons set state='queued',stage='Queued',progress=0,attempt=0,failure=null where id=%s",
             (uid,),
         )
         queue.enqueue(c, owner["tenant"], uid)

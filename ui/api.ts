@@ -111,6 +111,7 @@ export type Entry = {
   stage: string;
   progress: number;
   state: string;
+  retryable: boolean;
   duration: number;
   replies: number;
   attempts: number;
