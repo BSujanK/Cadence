@@ -272,6 +272,7 @@ def recognizer(mode):
 
 image_ms = []
 with recognizer(v.RunningMode.IMAGE) as model:
+    model.recognize(mp.Image(image_format=mp.ImageFormat.SRGB, data=samples[0]["mp"]))
     for s in samples:
         t = time.perf_counter()
         result = model.recognize(mp.Image(image_format=mp.ImageFormat.SRGB, data=s["mp"]))
