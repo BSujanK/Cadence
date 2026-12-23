@@ -105,15 +105,15 @@ def release(name, stamp):
         failures[name].remove(stamp)
 
 
-def throttle(name, stamp, count=True):
+def throttle(name, stamp):
+    """Count an attempt as failed until the caller releases it on success."""
     with guard:
         if (
             recent(attempts) >= FAILS_TOTAL
             or recent(failures.get(name, deque())) >= FAILS_PER_NAME
         ):
             fail(429, "Wait a minute before trying again.")
-        if count:
-            reserve(name, stamp)
+        reserve(name, stamp)
 
 
 def recovery_code():
@@ -427,7 +427,8 @@ def me(request: Request):
 def login(body: Login, request: Request):
     name = body.name.lower()
     stamp = now()
-    throttle(name, stamp, not body.create)
+    # A taken name at sign-up counts as a failure too, so names cannot be probed freely.
+    throttle(name, stamp)
     extra = {"role": "admin", "change": False}
     if body.create:
         hashed = ph.hash(body.password)
@@ -443,6 +444,7 @@ def login(body: Login, request: Request):
                 (owner, tenant, name, body.name, hashed, recovery),
             ).rowcount:
                 fail(409, "That username is taken. Try another one.")
+        release(name, stamp)
         verified = hashed
     else:
         with db() as c:
@@ -730,6 +732,8 @@ def members(person=_ADMIN, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0
 
 @app.post("/api/members", status_code=201)
 def add_member(body: NewMember, person=_ADMIN):
+    name, stamp = body.name.lower(), now()
+    throttle(name, stamp)
     uid = uuid.uuid4()
     hashed = ph.hash(body.password)
     with db(True, person["tenant"]) as c:
@@ -739,6 +743,8 @@ def add_member(body: NewMember, person=_ADMIN):
         ).rowcount:
             fail(409, "That username is taken. Try another one.")
         record(c, person, "member_created", uid, name=body.name)
+    release(name, stamp)
+    with db(tenant=person["tenant"]) as c:
         return c.execute(MEMBER + " where id=%s", (uid,)).fetchone()
 
 

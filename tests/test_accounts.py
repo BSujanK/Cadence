@@ -781,3 +781,36 @@ def test_the_accounts_downgrade_runs_on_a_database_without_account_state(scratch
     migrate(scratch, "0003", down=True)
     assert version(scratch) == "0003"
     migrate(scratch)
+
+
+def test_taken_names_at_sign_up_are_throttled_like_sign_in(client):
+    signup(browser(), "vera")
+    taken = {"name": "vera", "password": "another password", "create": True}
+    for _ in range(main.FAILS_PER_NAME):
+        assert browser().post("/api/session", json=taken).status_code == 409
+    assert browser().post("/api/session", json=taken).status_code == 429
+
+
+def test_taken_names_when_adding_members_are_throttled(client, monkeypatch):
+    for name in ("wim", "xia", "yan"):
+        signup(browser(), name)
+    signup(client)
+    monkeypatch.setattr(main, "FAILS_TOTAL", 3)
+    for name in ("wim", "xia", "yan"):
+        r = client.post(
+            "/api/members", json={"name": name, "password": "temporary pass 1"}
+        )
+        assert r.status_code == 409
+    r = client.post(
+        "/api/members", json={"name": "zed", "password": "temporary pass 1"}
+    )
+    assert r.status_code == 429
+
+
+def test_a_successful_sign_up_does_not_count_towards_the_limit(client, monkeypatch):
+    monkeypatch.setattr(main, "FAILS_TOTAL", 2)
+    for _ in range(3):
+        signup(browser())
+    signup(client)
+    for name in ("ann", "bob", "cid"):
+        add_teacher(client, name)
