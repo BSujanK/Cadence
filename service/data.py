@@ -172,6 +172,20 @@ def requeue(job):
         log.warning("requeue_deferred")
 
 
+def holding(job):
+    with db(True, job["tenant_id"]) as c:
+        return queue.hold(c, job)
+
+
+def abandon(job):
+    """After the lease is lost: a deleted lesson's sweep may already be done, so remove what we wrote."""
+    uid, tenant = job["lesson_id"], job["tenant_id"]
+    with db(tenant=tenant) as c:
+        r = c.execute("select state from lessons where id=%s", (uid,)).fetchone()
+    if not r or r["state"] == "deleting":
+        store.delete_prefix(f"{tenant}/{uid}/")
+
+
 def heartbeat(job, done):
     """Renew the lease until done is set, so slow downloads and uploads keep the job."""
     while not done.wait(queue.RENEW):
@@ -268,35 +282,41 @@ def process(job, stop):
                 raise RuntimeError()
             result = json.loads((home / "result.tmp").read_text(encoding="utf8"))
             play, output = prefix + "play.mp4", prefix + "stages/analyze.json"
+            if not holding(job):
+                return abandon(job)
             with open(home / "play.mp4", "rb") as f:
                 store.put(play, f)
             store.put(output, io.BytesIO(json.dumps(result).encode("utf8")))
             with db(True, tenant) as c:
-                if not queue.hold(c, job):
-                    return
-                c.execute(
-                    "insert into stage_results(lesson_id,tenant_id,stage,model,output_key,duration_ms) values(%s,%s,'analyze',%s,%s,%s) on conflict do nothing",
-                    (
-                        uid,
-                        tenant,
-                        result.get("speech", {}).get("model", ""),
-                        output,
-                        int(1000 * (time.monotonic() - started)),
-                    ),
-                )
-                c.execute(
-                    "update lessons set media=media||%s where id=%s",
-                    (Jsonb({"play": play}), uid),
-                )
+                kept = queue.hold(c, job)
+                if kept:
+                    c.execute(
+                        "insert into stage_results(lesson_id,tenant_id,stage,model,output_key,duration_ms) values(%s,%s,'analyze',%s,%s,%s) on conflict do nothing",
+                        (
+                            uid,
+                            tenant,
+                            result.get("speech", {}).get("model", ""),
+                            output,
+                            int(1000 * (time.monotonic() - started)),
+                        ),
+                    )
+                    c.execute(
+                        "update lessons set media=media||%s where id=%s",
+                        (Jsonb({"play": play}), uid),
+                    )
+            if not kept:
+                return abandon(job)
         report = enrich(result, profile)
         with db(True, tenant) as c:
-            if not queue.hold(c, job):
-                return
-            c.execute(
-                "update lessons set report=%s,progress=100,state='ready',stage='Ready' where id=%s and state='running'",
-                (Jsonb(report), uid),
-            )
-            queue.finish(c, job, "done")
+            kept = queue.hold(c, job)
+            if kept:
+                c.execute(
+                    "update lessons set report=%s,progress=100,state='ready',stage='Ready' where id=%s and state='running'",
+                    (Jsonb(report), uid),
+                )
+                queue.finish(c, job, "done")
+        if not kept:
+            return abandon(job)
         log.info(
             "analysis_complete elapsed=%.2f alerts=%d",
             time.monotonic() - started,

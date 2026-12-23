@@ -218,3 +218,30 @@ def test_s3_backend_round_trips_a_presigned_multipart_upload(monkeypatch):
         store.abort(key, upload)
         store.delete_prefix(prefix)
     assert store.size(key) is None
+
+
+def test_outputs_written_while_the_lesson_is_deleted_are_removed(
+    home,  # noqa: F811
+    admin,
+    monkeypatch,
+):
+    uid = lesson("running")
+    analyzable(uid, admin)
+    finishing_child(monkeypatch)
+    prefix = f"{TENANT}/{uid}/"
+    put = data.store.put
+
+    def deleted_meanwhile(key, file):
+        if key.endswith("play.mp4"):
+            admin.execute("update lessons set state='deleting' where id=%s", (uid,))
+            admin.execute(
+                "update jobs set state='cancelled',lease_until=null where lesson_id=%s",
+                (uid,),
+            )
+            data.store.delete_prefix(prefix)
+            admin.execute("delete from lessons where id=%s", (uid,))
+        put(key, file)
+
+    monkeypatch.setattr(data.store, "put", deleted_meanwhile)
+    data.process(job(uid), threading.Event())
+    assert row(uid) is None and objects(prefix) == []
