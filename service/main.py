@@ -86,6 +86,17 @@ def release(name, stamp):
         failures[name].remove(stamp)
 
 
+def throttle(name, stamp, count=True):
+    with guard:
+        if (
+            recent(attempts) >= FAILS_TOTAL
+            or recent(failures.get(name, deque())) >= FAILS_PER_NAME
+        ):
+            fail(429, "Wait a minute before trying again.")
+        if count:
+            reserve(name, stamp)
+
+
 def free_bytes(path):
     return shutil.disk_usage(path).free
 
@@ -211,6 +222,12 @@ class Login(BaseModel):
     create: bool = False
 
 
+class NewPassword(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=12, max_length=128)
+
+
 class Profile(Base):
     title: str = Field(min_length=1, max_length=120)
     course: str = Field(min_length=1, max_length=80)
@@ -332,14 +349,7 @@ def me(request: Request):
 def login(body: Login, request: Request):
     name = body.name.lower()
     stamp = now()
-    with guard:
-        if (
-            recent(attempts) >= FAILS_TOTAL
-            or recent(failures.get(name, deque())) >= FAILS_PER_NAME
-        ):
-            fail(429, "Wait a minute before trying again.")
-        if not body.create:
-            reserve(name, stamp)
+    throttle(name, stamp, not body.create)
     if body.create:
         hashed = ph.hash(body.password)
         owner, tenant = uuid.uuid4(), uuid.uuid4()
@@ -415,6 +425,42 @@ def check_queue(c, owner):
 
 _AUTH = Depends(auth)
 _RECORDING = File()
+
+
+def check_password(person, password, wrong):
+    """Throttled like sign-in, so a borrowed session cannot be used to guess the password."""
+    name, stamp = person["name"].lower(), now()
+    throttle(name, stamp)
+    with db(tenant=person["tenant"]) as c:
+        secret = c.execute(
+            "select secret from users where id=%s", (person["id"],)
+        ).fetchone()["secret"]
+    try:
+        ph.verify(secret, password)
+    except VerificationError:
+        fail(403, wrong)
+    release(name, stamp)
+    return secret
+
+
+@app.post("/api/account/password")
+def change_password(body: NewPassword, request: Request, person=_AUTH):
+    if body.password == body.current:
+        fail(422, "Choose a password different from your current one.")
+    old = check_password(person, body.current, "Check your current password.")
+    hashed = ph.hash(body.password)
+    with db(True, person["tenant"]) as c:
+        # Comparing the old hash makes two concurrent changes settle on one password.
+        if not c.execute(
+            "update users set secret=%s where id=%s and secret=%s",
+            (hashed, person["id"], old),
+        ).rowcount:
+            fail(409, "Your password was changed in another window. Sign in again.")
+        c.execute(
+            "delete from sessions where user_id=%s and digest<>%s",
+            (person["id"], digest(token(request))),
+        )
+    return {}
 
 
 @app.get("/api/upload/space")

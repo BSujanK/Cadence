@@ -35,6 +35,7 @@ import {
   Search,
   ArrowRight,
   X,
+  KeyRound,
 } from "lucide-react";
 import {
   api,
@@ -63,6 +64,7 @@ import {
   type Reply,
 } from "./api";
 import { LessonForm, FeedbackForm, Login, Modal, Pending } from "./forms";
+import { PasswordForm } from "./account";
 import { Player } from "./Player";
 import { Transcript } from "./Transcript";
 
@@ -117,6 +119,7 @@ type Dialog =
   | "Clear responses"
   | "Import responses"
   | "Account"
+  | "Change password"
   | "Class check-in"
   | "Export lesson";
 const disconnected =
@@ -1492,6 +1495,10 @@ function App() {
               computer until you remove them in Lessons. That won’t delete
               downloads or backups.
             </p>
+            <button className="lineBtn" onClick={() => open("Change password")}>
+              <KeyRound />
+              Change password
+            </button>
             <button
               className="lineBtn"
               onClick={() =>
@@ -1509,6 +1516,18 @@ function App() {
               Sign out
             </button>
           </div>
+        );
+      case "Change password":
+        return (
+          <PasswordForm
+            submit={(current, password) =>
+              task(async () => {
+                await api("account/password", "POST", { current, password });
+                open();
+                notify("Password changed. We signed you out everywhere else.");
+              })
+            }
+          />
         );
       case "New lesson":
       case "Class settings":
