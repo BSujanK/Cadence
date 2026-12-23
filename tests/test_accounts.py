@@ -806,6 +806,25 @@ def test_the_accounts_downgrade_runs_on_a_database_without_account_state(scratch
     migrate(scratch)
 
 
+def test_the_member_reset_downgrade_keeps_audit_rows_it_no_longer_allows(scratch):
+    tenant = uuid.uuid4()
+    with psycopg.connect(scratch, autocommit=True) as c:
+        c.execute("insert into tenants(id,name) values(%s,'t')", (tenant,))
+        c.execute(
+            "insert into audit(tenant_id, action) values(%s,'member_reset')", (tenant,)
+        )
+    migrate(scratch, "0005", down=True)
+    assert version(scratch) == "0005"
+    with psycopg.connect(scratch, autocommit=True) as c:
+        assert c.execute("select action from audit").fetchall() == [("member_reset",)]
+        with pytest.raises(psycopg.errors.CheckViolation):
+            c.execute(
+                "insert into audit(tenant_id, action) values(%s,'flag_dismissed')",
+                (tenant,),
+            )
+    migrate(scratch)
+
+
 def test_taken_names_at_sign_up_are_throttled_like_sign_in(client):
     signup(browser(), "vera")
     taken = {"name": "vera", "password": "another password", "create": True}
