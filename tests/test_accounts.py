@@ -899,12 +899,15 @@ def test_deleting_the_lesson_ends_the_check_in_on_the_record(client, admin, chec
 def test_a_check_in_ended_by_a_lost_session_is_recorded(client, admin, checkin):
     admin.execute("delete from sessions")
     deadline = time.monotonic() + 10
-    while live.current and time.monotonic() < deadline:
+    # The room is cleared before its end is recorded, on the server's own thread.
+    while time.monotonic() < deadline:
+        stopped = admin.execute(
+            "select actor from audit where action='checkin_stopped'"
+        ).fetchall()
+        if stopped:
+            break
         time.sleep(0.2)
     assert live.current is None
-    stopped = admin.execute(
-        "select actor from audit where action='checkin_stopped'"
-    ).fetchall()
     assert len(stopped) == 1 and stopped[0]["actor"]
 
 
