@@ -73,6 +73,7 @@ def test_local_models_and_uncertain_audio():
     assert result["source"] == "Your course notes"
     assert result["reference"] == profile["notes"]
     assert "Accuracy" in result["reasons"]
+    assert result["conflict"] >= 0.92
     assert result["draft"] == incorrect
     assert explain.analyze(passage(incorrect, True), report, profile) is None
     assert explain.analyze(passage(profile["notes"]), report, profile) is None

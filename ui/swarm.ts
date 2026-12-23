@@ -166,7 +166,7 @@ export function simulate(r: Input, mix: Mix) {
             : "") +
             (x.cue
               ? "There may already be an example here."
-              : "I couldn’t find a clear example or definition here."),
+              : "We couldn’t find a clear example or definition here."),
           x.cue
             ? "Could you show me another example of " + label + "?"
             : "What does " + label + " mean here?",

@@ -51,6 +51,9 @@ import {
   ticket,
   feelings,
   pct,
+  timeLeft,
+  mediaLength,
+  pitchLevel,
   type Lesson,
   type Profile,
   type Tip,
@@ -64,7 +67,15 @@ import { Player } from "./Player";
 import { Transcript } from "./Transcript";
 
 import { SwarmPanel } from "./SwarmPanel";
-import { PopTitle, Burst, Eyes, MotionSwitch, Tape, Footer } from "./Playful";
+import {
+  PopTitle,
+  Burst,
+  Eyes,
+  MotionSwitch,
+  Tape,
+  Footer,
+  isStill,
+} from "./Playful";
 import "@astryxdesign/core/astryx.css";
 import {
   QrCode,
@@ -108,6 +119,8 @@ type Dialog =
   | "Account"
   | "Class check-in"
   | "Export lesson";
+const disconnected =
+  "We can’t reach Cadence right now. We’ll keep trying. Check that it’s still running on this computer.";
 function Strand() {
   return (
     <svg className="strand" viewBox="0 0 300 190" fill="none" aria-hidden>
@@ -153,11 +166,7 @@ function Meter({
   );
 }
 function App() {
-  const [quiet, reduce] = useState(
-    () =>
-      matchMedia("(prefers-reduced-motion: reduce)").matches ||
-      localStorage.getItem("quiet") === "true",
-  );
+  const [quiet, reduce] = useState(isStill);
   const [session, account] = useState<Session>({ name: null, subjects: [] }),
     [entries, setEntries] = useState<Entry[]>([]),
     [more, setMore] = useState(false);
@@ -178,6 +187,9 @@ function App() {
     [menu, toggle] = useState(false);
   const [intent, want] = useState<Dialog | Page>();
   const [openReplies, preferReplies] = useState(false);
+  const [allTips, showAllTips] = useState(false);
+  const [alerts, setAlerts] = useState(() => window.Notification?.permission);
+  const working = useRef(new Set<string>());
   const player = useRef<HTMLVideoElement>(null),
     action = useRef(false),
     sending = useRef<AbortController | null>(null),
@@ -299,6 +311,7 @@ function App() {
     setTab("Coach");
     choose("All");
     highlight("");
+    showAllTips(false);
     route("Studio");
   }
   useEffect(() => {
@@ -323,25 +336,52 @@ function App() {
         !entries.some((x) => ["queued", "running"].includes(x.state)))
     )
       return;
-    let ignore = false;
-    const timer = setTimeout(async () => {
+    let ignore = false,
+      failingSince = 0,
+      retryIn = 2000;
+    const poll = async () => {
       try {
         const rows = await list();
+        error((shown) => (shown === disconnected ? "" : shown));
         if (ignore) return;
         const row = rows?.find((x) => x.id === pending);
         if (row?.state === "ready") await view(row.id);
       } catch (e) {
-        if (!ignore && !(e instanceof SessionEnded)) {
-          error("Connection interrupted. Reload to resume.");
-          wait("");
-        }
+        if (ignore || e instanceof SessionEnded) return;
+        failingSince ||= Date.now();
+        if (Date.now() - failingSince >= 30000) error(disconnected);
+        timer = window.setTimeout(poll, retryIn);
+        retryIn = Math.min(retryIn * 2, 16000);
       }
-    }, 1800);
+    };
+    let timer = window.setTimeout(poll, 1800);
     return () => {
       ignore = true;
       clearTimeout(timer);
     };
   }, [entries, pending, session.name]);
+  const processing =
+    entries.find((x) => x.state === "running") ??
+    entries.find((x) => x.state === "queued");
+  useEffect(() => {
+    if (!processing) return;
+    const title = document.title;
+    document.title = processing.progress + "% · " + title;
+    return () => {
+      document.title = title;
+    };
+  }, [processing?.id, processing?.progress]);
+  useEffect(() => {
+    for (const x of entries) {
+      if (x.state === "queued" || x.state === "running")
+        working.current.add(x.id);
+      else if (working.current.delete(x.id) && x.state === "ready") {
+        localStorage.removeItem("length:" + x.id);
+        if (window.Notification?.permission === "granted")
+          new Notification("Your lesson is ready", { body: x.profile.title });
+      }
+    }
+  }, [entries]);
   const d = doc!,
     r = d?.report,
     p = d?.profile,
@@ -411,6 +451,10 @@ function App() {
           sending.current = null;
           setSent(null);
         }
+        // The server only reports a length once the lesson is ready.
+        void mediaLength(file).then((seconds) => {
+          if (seconds) localStorage.setItem("length:" + x.id, String(seconds));
+        });
         route("Studio");
         wait(x.id);
         await list();
@@ -459,8 +503,12 @@ function App() {
   function coaching() {
     const tips = rCards();
     function rCards() {
-      return d.cards.filter((c) => filter === "All" || c.kind === filter);
+      return d.cards.filter(
+        (c) => filter === "All" || (c.kinds ?? [c.kind]).includes(filter),
+      );
     }
+    const first = d.cards.filter((c, i) => c.top ?? i < 5);
+    const shown = filter === "All" && !allTips ? first : tips;
     return (
       <>
         <div className="between sectionTitle">
@@ -493,7 +541,7 @@ function App() {
           initial={{ opacity: 0, y: 5 }}
           animate={{ opacity: 1, y: 0 }}
         >
-          {tips.map((c, i) => {
+          {shown.map((c, i) => {
             const Icon = categories[c.kind];
             const isOpen = focus ? focus === c.id : i === 0;
             const student =
@@ -559,6 +607,7 @@ function App() {
                             <button
                               key={n}
                               title={n === 1 ? "Useful" : "Less useful"}
+                              aria-label={n === 1 ? "Useful" : "Less useful"}
                               disabled={busy}
                               aria-pressed={d.votes[c.id] === n}
                               onClick={() => vote(c, n)}
@@ -574,12 +623,18 @@ function App() {
               </article>
             );
           })}
+          {filter === "All" && tips.length > first.length && (
+            <button className="lineBtn" onClick={() => showAllTips(!allTips)}>
+              {allTips ? "Show fewer" : "Show all " + tips.length}
+            </button>
+          )}
           {!tips.length && (
             <div className="box">
-              <h3>No matching observation</h3>
+              <h3>Nothing to show here yet</h3>
               <p>
-                Check signal coverage or add lesson terms in class settings.
-                Missing evidence has no penalty.
+                Choose All to see your other notes, or add the words you teach
+                in Class settings. If we couldn’t check something, we don’t
+                count it against you.
               </p>
             </div>
           )}
@@ -589,6 +644,7 @@ function App() {
   }
   function signals() {
     const a = r.voice,
+      voiced = a.track.filter((v) => v > 0),
       g = r.gestures;
     return (
       <div className="stack">
@@ -620,31 +676,28 @@ function App() {
                   How your voice changed <ChevronDown />
                 </summary>
                 <p>
-                  Pitch is how high or low your voice sounds. A wider range
-                  means more change, but a bigger number isn’t a goal. Music and
-                  other speakers can affect these numbers.
+                  Pitch is how high or low your voice sounds. We compare each
+                  moment with your usual pitch. No mix is the goal. Music and
+                  other speakers can affect this.
                 </p>
                 <div className="metrics">
-                  <Meter
-                    label="Typical pitch"
-                    value={a.median + " Hz"}
-                    sub="Middle value"
-                  />
-                  <Meter
-                    label="Usual range"
-                    value={a.low + "–" + a.high}
-                    sub="Hertz"
-                  />
-                  <Meter
-                    label="Pitch change"
-                    value={String(a.span)}
-                    sub="Semitones"
-                  />
+                  {[
+                    "Higher than usual",
+                    "Your usual pitch",
+                    "Lower than usual",
+                  ].map((level) => (
+                    <Meter
+                      key={level}
+                      label={level}
+                      value={pct(
+                        voiced.filter((v) => pitchLevel(v, a.median!) === level)
+                          .length,
+                        voiced.length,
+                      )}
+                      sub="of your speaking"
+                    />
+                  ))}
                 </div>
-                <p>
-                  We leave out the highest and lowest 10% of readings. A
-                  semitone is the distance between two neighboring piano keys.
-                </p>
               </details>
             </>
           ) : (
@@ -754,7 +807,7 @@ function App() {
                   " in the student examples you added. "}
               {t.cue
                 ? "You may have explained it around this point."
-                : "I couldn’t find a definition here. Try giving an example."}
+                : "We couldn’t find a definition here. Try giving an example."}
             </p>
             {t.note && (
               <p>
@@ -814,7 +867,7 @@ function App() {
         <section className="feedbackReport">
           {n ? (
             <>
-              <h3>How clear was the lesson?</h3>
+              <h3>How clear {demo ? "sample " : ""}students said it was</h3>
               <div className="ratingSummary">
                 <div className="ratingAverage">
                   <strong>
@@ -947,7 +1000,7 @@ function App() {
         </div>
         <h3>In their own words</h3>
         <p className="small">
-          Students chose the feelings above. Cadence guesses the tone of written
+          Students chose the feelings above. We guess the tone of written
           comments and can get it wrong. Read the comment before drawing
           conclusions.
         </p>
@@ -985,6 +1038,7 @@ function App() {
   function studio() {
     if (pending) {
       const job = entries.find((e) => e.id === pending);
+      const length = Number(localStorage.getItem("length:" + pending));
       return (
         <section className="box job stack">
           <Strand />
@@ -998,10 +1052,36 @@ function App() {
           ) : (
             <>
               <progress value={job?.progress || 0} max={100} />
+              {job && length > 0 && (
+                <p>
+                  {job.state === "queued"
+                    ? "Waiting for its turn. It should take " +
+                      timeLeft(length, 0) +
+                      " once it starts."
+                    : "We think there’s " +
+                      timeLeft(length, job.progress) +
+                      " left. Your computer may be faster or slower."}
+                </p>
+              )}
               <p>
                 Keep Cadence running. You can look at other lessons while you
                 wait.
               </p>
+              {alerts === "default" && (
+                <button
+                  className="lineBtn"
+                  onClick={() =>
+                    Notification.requestPermission().then(setAlerts)
+                  }
+                >
+                  Notify me when it’s ready
+                </button>
+              )}
+              {alerts === "granted" && (
+                <small>
+                  We’ll send a notification when it’s ready. Keep this tab open.
+                </small>
+              )}
             </>
           )}
           <button className="lineBtn" onClick={() => route("Lessons")}>
@@ -1074,11 +1154,7 @@ function App() {
             <div className="snapshot">
               {(
                 [
-                  [
-                    "Voice",
-                    r.voice.median ? r.voice.median + " Hz" : "—",
-                    "Typical pitch",
-                  ],
+                  ["Voice", r.rate ?? "—", "Words a minute"],
                   [
                     "Gesture",
                     r.visibility !== null ? r.visibility + "%" : "—",
@@ -1303,11 +1379,6 @@ function App() {
                     sub="Words per min"
                   />
                   <Meter
-                    label="Pitch"
-                    value={x.span === null ? "—" : String(x.span)}
-                    sub="Semitones"
-                  />
-                  <Meter
                     label="Hands"
                     value={x.visibility === null ? "—" : x.visibility + "%"}
                     sub="Visible"
@@ -1339,6 +1410,7 @@ function App() {
                   )}
                   <button
                     title="Remove lesson"
+                    aria-label="Remove lesson"
                     onClick={() => {
                       select(x.id);
                       open("Remove lesson");
@@ -1416,7 +1488,7 @@ function App() {
           <div className="stack">
             <h3>{session.name}</h3>
             <p>
-              Cadence signs you out after 12 hours. Your recordings stay on this
+              We sign you out after 12 hours. Your recordings stay on this
               computer until you remove them in Lessons. That won’t delete
               downloads or backups.
             </p>
@@ -1680,6 +1752,7 @@ function App() {
             <button
               className="avatar"
               title={session.name ? "Account" : "Sign in"}
+              aria-label={session.name ? "Account, " + session.name : "Sign in"}
               onClick={() => {
                 want(undefined);
                 open(session.name ? "Account" : "Workspace");
@@ -1697,6 +1770,7 @@ function App() {
               aria-expanded={menu}
               className="mobile"
               title="Menu"
+              aria-label="Menu"
               onClick={() => toggle(!menu)}
             >
               {menu ? <X /> : <Menu />}

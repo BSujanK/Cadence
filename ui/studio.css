@@ -1945,7 +1945,7 @@ dialog:has(.projecting) {
 html[data-still="true"] .pupil {
   translate: 0 0;
 }
-html[data-still="true"] *,
+html[data-still="true"] *:not(.spin),
 html[data-still="true"] *::after,
 html[data-still="true"] *::before {
   animation: none !important;

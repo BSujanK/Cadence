@@ -46,12 +46,14 @@ export type Term = {
 export type Kind = "Voice" | "Gesture" | "Language" | "Practice";
 export type Tip = {
   kind: Kind;
+  kinds?: Kind[];
   t: number;
   title: string;
   action: string;
   why: string;
   id: string;
   term: string;
+  top?: boolean;
 };
 export type Reply = {
   id: string;
@@ -136,6 +138,50 @@ export const fmt = (t: number) =>
   [Math.floor(t / 60), Math.floor(t % 60)]
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
+// [server progress, share of the run finished]. Shares and the real-time
+// factor of a whole pass were timed on the reference laptop.
+const timeline = [
+  [4, 0],
+  [12, 0.071],
+  [17, 0.085],
+  [55, 0.811],
+  [95, 1],
+];
+const realTimeFactor = 0.624;
+export function timeLeft(duration: number, progress: number) {
+  const next = timeline.findIndex(([at]) => at > progress);
+  let done = next ? 1 : 0;
+  if (next > 0) {
+    const [a, from] = timeline[next - 1],
+      [b, to] = timeline[next];
+    done = from + ((to - from) * (progress - a)) / (b - a);
+  }
+  const minutes = Math.ceil((duration * realTimeFactor * (1 - done)) / 60);
+  return minutes > 1 ? "about " + minutes + " minutes" : "about a minute";
+}
+export function mediaLength(file: File) {
+  return new Promise<number>((resolve) => {
+    const video = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    const finish = () => {
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(video.duration) ? video.duration : 0);
+    };
+    video.preload = "metadata";
+    video.onloadedmetadata = finish;
+    video.onerror = finish;
+    video.src = url;
+  });
+}
+export function pitchLevel(hz: number, usual: number) {
+  const semitones = 12 * Math.log2(hz / usual);
+  // The same 1.4 semitone margin the key-word notes use.
+  return Math.abs(semitones) < 1.4
+    ? "Your usual pitch"
+    : semitones > 0
+      ? "Higher than usual"
+      : "Lower than usual";
+}
 export const pct = (n: number, total: number) =>
   total ? Math.round((100 * n) / total) + "%" : "—";
 const unreachable =
@@ -251,7 +297,7 @@ export function ticket(d: Lesson) {
     "Cadence check-in.html",
     `<!doctype html><html lang="en"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';form-action 'none'"><title>Lesson check-in</title>
  <style>body{font:17px/1.5 system-ui;max-width:560px;margin:30px auto;padding:22px;color:#232437}label,input,select,textarea,button{display:block;width:100%;margin:8px 0 20px;box-sizing:border-box}input,textarea,select,button{padding:12px;font:inherit;border:1px solid #abaebe;border-radius:12px}button{color:white;background:#c93636;cursor:pointer}strong{color:#17151d;background:#ffcd24;border:2px solid;padding:6px 10px;border-radius:25px}html{background:#191620}body{margin:16px auto;background:#fff8e6;border-radius:20px;font-family:system-ui;color:#17151d}h1{font-weight:900;letter-spacing:-.045em;line-height:1.1}select,input,textarea,button{border:2px solid #17151d;box-shadow:3px 3px #17151d}button{background:#2344dc;border-radius:40px;font-weight:bold}button:active{transform:translateY(3px)}${menus}</style><script>${picker}</script>
- <strong>CADENCE · CHECK-IN</strong><h1>${escape(p.title)}</h1><p>Leave out your name. When you finish, save your reply and send the file privately to your teacher. The way you send it may show your name. Cadence may guess how your comment sounds.</p>
+ <strong>CADENCE · CHECK-IN</strong><h1>${escape(p.title)}</h1><p>Leave out your name. When you finish, save your reply and send the file privately to your teacher. The way you send it may show your name. We may guess how your comment sounds.</p>
  <form><label>How clear was this?<select required name="clarity"><option value="">Choose a rating</option>${options(["1 · Lost", "2 · Difficult", "3 · Partly clear", "4 · Clear", "5 · Very clear"])}</select></label>
  <label>How did you feel?<select required name="feeling"><option value="">Choose a feeling</option>${options(feelings)}</select></label>
  ${d.report.terms.length ? `<fieldset><legend>Which words could you explain to a friend? (Optional)</legend>${d.report.terms.map((t) => `<label style="display:flex;gap:8px;margin:4px"><input style="width:auto;margin:0" type="checkbox" name="understood" value="${escape(t.term)}">${escape(t.term)}</label>`).join("")}</fieldset>` : ""}
@@ -272,7 +318,7 @@ export function ticket(d: Lesson) {
 export const wording = (phrase: string) =>
   "Student wording (unfiltered): “" + phrase + "”";
 export function rehearsal(d: Lesson) {
-  const picks = d.cards.filter((c) => c.kind === "Language").slice(0, 5);
+  const picks = d.cards.filter((c) => (c.kinds ?? [c.kind]).includes("Language")).slice(0, 5);
   return d.report.segments
     .flatMap((line, i) => {
       const cue = d.report.terms
@@ -298,9 +344,7 @@ export function summary(d: Lesson) {
       ? "NASA Johnson · STEMonstrations excerpt. Simulated class responses."
       : "Private teaching notes",
     ...r.alerts,
-    "Typical voice pitch · " +
-      (r.voice.median ? r.voice.median + " Hz" : "unavailable") +
-      " · Hands visible for " +
+    "Hands visible for " +
       (r.visibility === null ? "unavailable" : r.visibility + "%") +
       " · Speaking pace " +
       (r.rate === null ? "unavailable" : r.rate + " words a minute"),

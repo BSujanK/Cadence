@@ -7,6 +7,7 @@ import {
   ArrowRight,
   BookOpen,
   MessagesSquare,
+  Info,
 } from "lucide-react";
 import { api, fmt, save, type Lesson } from "./api";
 import "./simplify.css";
@@ -28,6 +29,7 @@ type Suggestion = {
   source: string | null;
   reference: string | null;
   corrected: string | null;
+  conflict?: number | null;
   reasons: Partial<Record<Category, string>>;
 };
 type Evidence = {
@@ -86,7 +88,7 @@ const tips: Record<Category, string> = {
   Grammar:
     "These are possible slips in spoken English. The transcript can also mishear words.",
   Accuracy:
-    "Cadence compares statements with related course notes and glossary definitions. It can miss mistakes or misunderstand context.",
+    "We compare what you said with your course notes and glossary definitions. We can miss mistakes or misunderstand the context.",
   Understanding:
     "A right answer is one clue. Ask students to use the word in a different example before moving on.",
 };
@@ -314,6 +316,28 @@ export function Simplify({
                     {why}
                   </p>
                 ))}
+                {!!x.conflict && (
+                  <>
+                    <button
+                      type="button"
+                      className="strength"
+                      popoverTarget={"conflict-" + x.index}
+                    >
+                      {x.conflict >= 0.96 ? "Strong" : "Possible"} conflict
+                      <Info />
+                    </button>
+                    <div
+                      id={"conflict-" + x.index}
+                      className="strengthTip"
+                      popover="auto"
+                    >
+                      We flag a statement only when our model scores the
+                      conflict at 92 out of 100 or higher. 96 or higher shows as
+                      strong, and 92 to 95 as possible. The score can be wrong,
+                      so compare both statements yourself.
+                    </div>
+                  </>
+                )}
                 {x.corrected && x.draft !== x.corrected && (
                   <p>
                     <b>Possible correction</b>

@@ -2,6 +2,10 @@
   container-type: inline-size;
   gap: 14px;
 }
+.pulseWrap :focus-visible {
+  outline: 3px solid var(--cobalt);
+  outline-offset: 3px;
+}
 .pulseWrap .strip button {
   font-size: 13px;
   gap: 6px;
@@ -38,25 +42,11 @@
   background: #ffffffb3;
   cursor: pointer;
 }
-.scoreline {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  margin: 11px 0 16px;
+.rehearsalNote {
+  margin: 10px 0 14px;
+  font-size: 13px;
+  line-height: 1.5;
 }
-.scoreline strong {
-  font: 800 43px/1.2 var(--display);
-  letter-spacing: -0.06em;
-}
-.scoreline strong small {
-  font-size: 19px;
-  letter-spacing: -0.03em;
-}
-.scoreline div {
-  display: grid;
-  font-size: 14px;
-}
-.scoreline small,
 .studentDetail small,
 .simulationNote,
 .voteRow small {
@@ -97,18 +87,6 @@
   width: 32px;
   height: 32px;
 }
-.swarmGrid b {
-  display: flex;
-  gap: 3px;
-  align-items: center;
-  font-weight: 700;
-  font-size: 12px;
-}
-.swarmGrid b svg {
-  width: 11px;
-  height: 11px;
-  color: #aa5a07;
-}
 .studentDetail {
   background: #ffffffed;
   margin-top: 14px;
@@ -133,11 +111,6 @@
 .studentDetail details[open] summary {
   margin-bottom: 5px;
 }
-.deduct {
-  margin: 8px 0;
-  font-size: 13px;
-  line-height: 1.8;
-}
 .studentDetail .learnerVoice {
   font-size: 15px;
   line-height: 1.45;
@@ -158,10 +131,6 @@
 .studentDetail details p {
   font-size: 13px;
   line-height: 1.5;
-}
-.studentDetail details b {
-  font-size: 12px;
-  color: #565571;
 }
 .studentDetail summary {
   font-size: 13px;
@@ -231,12 +200,6 @@
     width: 28px;
     height: 28px;
   }
-  .scoreline {
-    gap: 10px;
-  }
-  .scoreline strong {
-    font-size: 36px;
-  }
   .sim-label {
     font-size: 12px;
   }
@@ -256,7 +219,6 @@
     grid-template-columns: repeat(4, 1fr);
   }
   .swarm .between,
-  .scoreline,
   .swarmVotes .between {
     flex-wrap: wrap;
   }

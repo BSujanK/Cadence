@@ -241,7 +241,7 @@ def plan(d, profile, replies, prefs):
     """Empirical Bayes preference adjustment bounded by +/- 0.5 for each action type."""
     cards = []
 
-    def add(kind, t, title, why, action, priority, term="", tag=""):
+    def add(kind, t, title, why, action, priority, term="", tag="", kinds=()):
         up, down = prefs.get(kind, (0, 0))
         pref = (up - down) / (up + down + 6) * 0.5
         key = f"{kind}-{t:.2f}-{term}{tag}"
@@ -249,6 +249,7 @@ def plan(d, profile, replies, prefs):
             {
                 "id": key,
                 "kind": kind,
+                "kinds": list(kinds) or [kind],
                 "t": t,
                 "title": title,
                 "why": why,
@@ -282,7 +283,9 @@ def plan(d, profile, replies, prefs):
             else f"Show an example and ask, “What does {name} mean here?” Then explain it in your own words."
         )
         item["script"] = bridge + script
-        if requests or not item["known"]:
+        # (priority, kind, title, why, action)
+        found = []
+        if requests or not (item["known"] or item["cue"]):
             why = []
             if requests:
                 why.append(
@@ -294,22 +297,21 @@ def plan(d, profile, replies, prefs):
                 )
             if not item["cue"]:
                 why.append(
-                    "I couldn’t find an example or definition near this word. Check the transcript in case I missed one."
+                    "We couldn’t find an example or definition near this word. Check the transcript in case we missed one."
                 )
-            add(
-                "Language",
-                t,
-                f"{'Go over' if requests else 'Explain'} “{name}”",
-                " ".join(why)
-                or "You may already have explained this here. Ask the class for an example to check.",
-                item["script"],
-                2
-                + min(4, len(requests) * 1.6)
-                + (0.6 if not item["cue"] else 0)
-                + min(3, item["cluster"]) * 0.18
-                + (0.25 if hint else 0)
-                - min(0.3, item["exposure"] * 0.1),
-                name,
+            found.append(
+                (
+                    2
+                    + min(4, len(requests) * 1.6)
+                    + (0.6 if not item["cue"] else 0)
+                    + min(3, item["cluster"]) * 0.18
+                    + (0.25 if hint else 0)
+                    - min(0.3, item["exposure"] * 0.1),
+                    "Language",
+                    f"{'Go over' if requests else 'Explain'} “{name}”",
+                    " ".join(why),
+                    bridge + ("Say, " if hint else "") + script,
+                )
             )
         shift = item.get("shift")
         if (
@@ -319,47 +321,61 @@ def plan(d, profile, replies, prefs):
             and abs(shift) >= 7
             and (item["delta"] > 0) == (shift > 0)
         ):
-            add(
-                "Voice",
-                t,
-                f"Listen to how you said “{name}”",
-                f"Your voice sounded much {'higher' if item['delta'] > 0 else 'lower'} on this word. Music or another voice can affect the estimate.",
-                f"Play it back. If the definition is hard to hear, say “{name}”, pause, then give one example.",
-                1.7,
-                name,
+            found.append(
+                (
+                    1.7,
+                    "Voice",
+                    f"Listen to how you said “{name}”",
+                    f"Your voice sounded much {'higher' if item['delta'] > 0 else 'lower'} on this word. Music or another voice can affect the estimate.",
+                    f"Play it back. If the definition is hard to hear, say “{name}”, pause, then give one example.",
+                )
             )
         if item["delta"] is not None and abs(item["delta"]) < 1.4:
-            add(
-                "Voice",
-                t,
-                f"Help “{name}” stand out",
-                "Your voice stayed at about the same pitch as you introduced this word. It may be easy to miss.",
-                f"Say “{name}” a little more slowly. Pause before you explain what it means.",
-                2.2,
-                name,
+            found.append(
+                (
+                    2.2,
+                    "Voice",
+                    f"Help “{name}” stand out",
+                    "Your voice stayed at about the same pitch as you introduced this word. It may be easy to miss.",
+                    f"Say “{name}” a little more slowly. Pause before you explain what it means.",
+                )
             )
         if item["visible"] >= 4:
             moving = item["motion"] >= 3
+            found.append(
+                (
+                    2.1,
+                    "Gesture",
+                    (
+                        f"Hold still as you say “{name}”"
+                        if moving
+                        else f"Point out an example of “{name}”"
+                    ),
+                    (
+                        f"There was a lot of movement just after “{name}”. Check whether the camera moved too."
+                        if moving
+                        else f"A hand was visible as you introduced “{name}”. Can students see what you’re referring to?"
+                    ),
+                    (
+                        f"Point to the example and hold your hand there while you say “{name}”. Leave the diagram in view."
+                        if moving
+                        else f"Point to one example as you say “{name}”. If you’re sharing a screen, use your cursor."
+                    ),
+                )
+            )
+        if found:
+            # Ranked before preferences, so a vote never changes which id the card has.
+            found.sort(key=lambda o: -o[0])
+            priority, kind, title = found[0][:3]
             add(
-                "Gesture",
+                kind,
                 t,
-                (
-                    f"Hold still as you say “{name}”"
-                    if moving
-                    else f"Point out an example of “{name}”"
-                ),
-                (
-                    f"There was a lot of movement just after “{name}”. Check whether the camera moved too."
-                    if moving
-                    else f"A hand was visible as you introduced “{name}”. Can students see what you’re referring to?"
-                ),
-                (
-                    f"Point to the example and hold your hand there while you say “{name}”. Leave the diagram in view."
-                    if moving
-                    else f"Point to one example as you say “{name}”. If you’re sharing a screen, use your cursor."
-                ),
-                2.1,
+                title,
+                " ".join(o[3] for o in found),
+                " ".join(o[4] for o in found),
+                priority,
                 name,
+                kinds=[o[1] for o in found],
             )
     eligible = [
         s for s in lines if s["end"] - s["t"] > 2 and len(s["text"].split()) >= 6
@@ -399,7 +415,7 @@ def plan(d, profile, replies, prefs):
             "Practice",
             lines[len(lines) // 2]["t"],
             "Check the idea before moving on",
-            "I couldn’t spot a question in the transcript. I may have missed one.",
+            "We couldn’t spot a question in the transcript. We may have missed one.",
             "Show a new example and ask, “Which rule would you use here? How do you know?”",
             1.9,
         )
@@ -408,7 +424,7 @@ def plan(d, profile, replies, prefs):
         add(
             "Gesture",
             event["t"],
-            "Does this gesture help explain the idea?",
+            "Check that this gesture explains the idea",
             f"The video shows what looks like “{event['pose']}” for about {event['end'] - event['t']:.1f} seconds.",
             "Watch once with the sound off. Can you tell what you’re pointing to? Name it aloud as you point.",
             2.3,
@@ -443,4 +459,6 @@ def plan(d, profile, replies, prefs):
             tag="missed",
         )
     cards.sort(key=lambda c: -c["rank"])
+    for i, card in enumerate(cards):
+        card["top"] = i < 5
     return cards

@@ -318,6 +318,7 @@ def analyze(row, report, profile):
     reference = None
     source = None
     checked = False
+    conflict = None
     corrected = text
     if (
         not row["uncertain"]
@@ -365,6 +366,7 @@ def analyze(row, report, profile):
                     + ". Compare the two statements in context."
                 )
                 reference, source = ref, src
+                conflict = contradiction
                 break
             if entailment >= 0.9:
                 reference, source = ref, src
@@ -456,6 +458,7 @@ def analyze(row, report, profile):
         "reference": reference,
         "source": source,
         "checked": checked,
+        "conflict": conflict,
         "corrected": corrected if corrected != text else None,
     }
 
