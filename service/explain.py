@@ -108,6 +108,8 @@ def units(report):
     result = []
     for i, s in enumerate(report["segments"]):
         prev = result[-1] if result else None
+        text = s["text"].strip()
+        verify = s.get("verify", False)
         if (
             prev
             and s["t"] - prev["end"] < 1.5
@@ -116,17 +118,26 @@ def units(report):
             and len(prev["text"]) + len(s["text"]) < 350
             and not re.search(r'[.?!…]["’”)]?$', prev["text"])
         ):
-            prev["text"] += " " + s["text"].strip()
+            start = len(prev["text"]) + 1
+            prev["text"] += " " + text
             prev["end"] = s["end"]
-            prev["uncertain"] |= s.get("verify", False)
+            prev["uncertain"] |= verify
+            if not verify:
+                clear = prev["clear"]
+                if clear and clear[-1][1] == start - 1:
+                    clear[-1][1] = len(prev["text"])
+                else:
+                    clear.append([start, len(prev["text"])])
         else:
             result.append(
                 {
                     "index": i,
                     "t": s["t"],
                     "end": s["end"],
-                    "text": s["text"].strip(),
-                    "uncertain": s.get("verify", False),
+                    "text": text,
+                    "uncertain": verify,
+                    # Stretches of the text that came from segments heard clearly.
+                    "clear": [] if verify else [[0, len(text)]],
                 }
             )
     return result
@@ -320,15 +331,20 @@ def analyze(row, report, profile):
     checked = False
     conflict = None
     corrected = text
-    if (
-        not row["uncertain"]
-        and 3 <= len(words) <= 55
-        and not re.search(r"[={}<>]|https?://", text)
-    ):
-        with language.inference:
-            suggestion = grammar_edit(text, language.grammatical(text))
-        if suggestion:
-            corrected, reasons["Grammar"] = suggestion
+    advice = []
+    # Last stretch first, so a replacement does not move the ones still to be checked.
+    for start, end in reversed(row["clear"]):
+        part = text[start:end]
+        if 3 <= len(WORD.findall(part)) <= 55 and not re.search(
+            r"[={}<>]|https?://", part
+        ):
+            with language.inference:
+                suggestion = grammar_edit(part, language.grammatical(part))
+            if suggestion:
+                corrected = corrected[:start] + suggestion[0] + corrected[end:]
+                advice.insert(0, suggestion[1])
+    if advice:
+        reasons["Grammar"] = " ".join(dict.fromkeys(advice))
     if not row["uncertain"] and statement(text):
         notes = [
             n.strip()

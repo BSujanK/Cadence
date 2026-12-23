@@ -6,7 +6,14 @@ from service import explain, signals
 
 
 def passage(text, uncertain=False):
-    return {"text": text, "index": 0, "t": 0, "end": 8, "uncertain": uncertain}
+    return {
+        "text": text,
+        "index": 0,
+        "t": 0,
+        "end": 8,
+        "uncertain": uncertain,
+        "clear": [] if uncertain else [[0, len(text)]],
+    }
 
 
 @pytest.mark.parametrize(
@@ -323,3 +330,14 @@ def test_transcribe_uses_up_to_eight_threads(monkeypatch, cores, threads):
     monkeypatch.setattr(signals.os, "cpu_count", lambda: cores)
     signals.transcribe(np.zeros(16000 * 5, np.float32), 5, lambda *a: None)
     assert used == [threads]
+
+
+def test_unclear_segment_keeps_grammar_checks_for_the_rest():
+    # Unpunctuated speech merges into one passage with the unclear words.
+    segments = [
+        {"t": 0, "end": 3, "text": "and he have a dog in the yard", "verify": True},
+        {"t": 3.2, "end": 6, "text": "she have two cats at home", "verify": False},
+    ]
+    (row,) = explain.units({"segments": segments})
+    s = explain.analyze(row, {"terms": []}, {})
+    assert s["corrected"] == "and he have a dog in the yard she has two cats at home"
