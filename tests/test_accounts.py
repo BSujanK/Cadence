@@ -1,3 +1,4 @@
+import re
 import secrets
 
 from fastapi.testclient import TestClient
@@ -81,3 +82,63 @@ def test_password_change_needs_a_session(client):
         json={"current": "whatever it is", "password": "a new password 1"},
     )
     assert r.status_code == 401
+
+
+def recover(c, name, code, password="a recovered password"):
+    return c.post(
+        "/api/session/recover", json={"name": name, "code": code, "password": password}
+    )
+
+
+def test_sign_up_shows_a_recovery_code_once_and_stores_only_its_hash(client, admin):
+    r = client.post(
+        "/api/session",
+        json={"name": "rosa", "password": "rosa" * 4, "create": True},
+    )
+    code = r.json()["recovery"]
+    assert re.fullmatch(r"([A-HJ-NP-Z2-9]{4}-){4}[A-HJ-NP-Z2-9]{4}", code)
+    stored = admin.execute("select recovery from users where subject='rosa'").fetchone()
+    assert stored["recovery"].startswith("$argon2")
+    assert main.plain(code) not in stored["recovery"]
+    signed_in = client.post(
+        "/api/session", json={"name": "rosa", "password": "rosa" * 4}
+    )
+    assert "recovery" not in signed_in.json()
+    assert "recovery" not in client.get("/api/session").json()
+
+
+def test_recovery_code_resets_the_password_and_rotates(client):
+    r = client.post(
+        "/api/session", json={"name": "sam", "password": "sam" * 5, "create": True}
+    )
+    old = r.json()["recovery"]
+    other = browser()
+    assert signin(other, "sam", "sam" * 5) == 200
+    reset = recover(browser(), "SAM", old.lower().replace("-", " "))
+    assert reset.status_code == 200
+    new = reset.json()["recovery"]
+    assert new != old and reset.json()["name"] == "sam"
+    assert other.get("/api/session").json()["name"] is None
+    assert signin(browser(), "sam", "sam" * 5) == 401
+    assert signin(browser(), "sam", "a recovered password") == 200
+    assert recover(browser(), "sam", old).status_code == 401
+    assert recover(browser(), "sam", new, "third password!").status_code == 200
+
+
+def test_recovery_answers_alike_for_unknown_names_and_wrong_codes(client):
+    signup(client, "tara")
+    wrong = recover(browser(), "tara", "AAAA-AAAA-AAAA-AAAA-AAAA")
+    unknown = recover(browser(), "nobody-here", "AAAA-AAAA-AAAA-AAAA-AAAA")
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json() == unknown.json() == {"detail": main.WRONG_CODE}
+    assert "set-cookie" not in wrong.headers and "set-cookie" not in unknown.headers
+
+
+def test_recovery_guesses_are_throttled_like_sign_in(client):
+    code = client.post(
+        "/api/session", json={"name": "uma", "password": "uma" * 5, "create": True}
+    ).json()["recovery"]
+    for _ in range(main.FAILS_PER_NAME):
+        assert recover(browser(), "uma", "AAAA-AAAA-AAAA-AAAA-AAAA").status_code == 401
+    assert recover(browser(), "uma", code).status_code == 429
+    assert signin(browser(), "uma", "uma" * 5) == 429

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import re
 import secrets
 import shutil
 import sys
@@ -57,6 +58,9 @@ PART = 8 * 1024**2
 NO_SPACE = "Free up space for the video plus another 4 GB on this computer."
 FAILS_PER_NAME = 10
 FAILS_TOTAL = 100
+# 20 symbols from 32 (no 0, O, 1 or I) is 100 bits, read aloud or typed in groups of four.
+CODE_SYMBOLS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+WRONG_CODE = "Check your username and recovery code."
 
 
 def digest(x):
@@ -95,6 +99,15 @@ def throttle(name, stamp, count=True):
             fail(429, "Wait a minute before trying again.")
         if count:
             reserve(name, stamp)
+
+
+def recovery_code():
+    code = "".join(secrets.choice(CODE_SYMBOLS) for _ in range(20))
+    return "-".join(code[i : i + 4] for i in range(0, 20, 4))
+
+
+def plain(code):
+    return re.sub(r"[\s-]", "", code).upper()
 
 
 def free_bytes(path):
@@ -220,6 +233,13 @@ class Login(BaseModel):
     name: str = Field(pattern=r"^[a-zA-Z0-9_.-]{2,40}$")
     password: str = Field(min_length=12, max_length=128)
     create: bool = False
+
+
+class Recover(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[a-zA-Z0-9_.-]{2,40}$")
+    code: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=12, max_length=128)
 
 
 class NewPassword(BaseModel):
@@ -350,15 +370,18 @@ def login(body: Login, request: Request):
     name = body.name.lower()
     stamp = now()
     throttle(name, stamp, not body.create)
+    extra = {}
     if body.create:
         hashed = ph.hash(body.password)
+        extra["recovery"] = recovery_code()
+        recovery = ph.hash(plain(extra["recovery"]))
         owner, tenant = uuid.uuid4(), uuid.uuid4()
         # A solo teacher is a tenant of one; a taken name rolls the new tenant back.
         with db(True, tenant) as c:
             c.execute("insert into tenants(id,name) values(%s,%s)", (tenant, body.name))
             if not c.execute(
-                "insert into users(id,tenant_id,issuer,subject,name,secret,role) values(%s,%s,'local',%s,%s,%s,'admin') on conflict (issuer,subject) do nothing",
-                (owner, tenant, name, body.name, hashed),
+                "insert into users(id,tenant_id,issuer,subject,name,secret,recovery,role) values(%s,%s,'local',%s,%s,%s,%s,'admin') on conflict (issuer,subject) do nothing",
+                (owner, tenant, name, body.name, hashed, recovery),
             ).rowcount:
                 fail(409, "That username is taken. Try another one.")
     else:
@@ -375,17 +398,48 @@ def login(body: Login, request: Request):
             release(name, stamp)
         except VerificationError:
             fail(401, "Check your username and password.")
+    return begin(request, owner, tenant, {"name": body.name, **extra})
+
+
+def begin(request, owner, tenant, body):
     secret = secrets.token_urlsafe(32)
     with db(True, tenant) as c:
         c.execute(
             "insert into sessions(digest,user_id,tenant_id,expires) values(%s,%s,%s,now()+interval '12 hours')",
             (digest(secret), owner, tenant),
         )
-    res = JSONResponse({"name": body.name})
+    res = JSONResponse(body)
     res.set_cookie(
         cookie(request), secret, httponly=True, samesite="strict", max_age=43200
     )
     return res
+
+
+@app.post("/api/session/recover")
+def recover(body: Recover, request: Request):
+    """One answer for an unknown name, a wrong code and a spent code, at the same cost."""
+    name, stamp = body.name.lower(), now()
+    throttle(name, stamp)
+    with db() as c:
+        r = c.execute("select * from cadence_local_user(%s)", (body.name,)).fetchone()
+    try:
+        if not r or not r["recovery"]:
+            ph.hash(plain(body.code))
+            fail(401, WRONG_CODE)
+        ph.verify(r["recovery"], plain(body.code))
+    except VerificationError:
+        fail(401, WRONG_CODE)
+    release(name, stamp)
+    code = recovery_code()
+    hashed, rotated = ph.hash(body.password), ph.hash(plain(code))
+    with db(True, r["tenant"]) as c:
+        if not c.execute(
+            "update users set secret=%s,recovery=%s where id=%s and recovery=%s",
+            (hashed, rotated, r["id"], r["recovery"]),
+        ).rowcount:
+            fail(401, WRONG_CODE)
+        c.execute("delete from sessions where user_id=%s", (r["id"],))
+    return begin(request, r["id"], r["tenant"], {"name": r["name"], "recovery": code})
 
 
 @app.delete("/api/session")

@@ -1,0 +1,23 @@
+.recoveryCode {
+  display: block;
+  padding: 18px;
+  background: var(--white);
+  border: var(--line);
+  border-radius: 14px;
+  font:
+    700 clamp(18px, 4.6vw, 24px) / 1.2 ui-monospace,
+    "Cascadia Mono",
+    Consolas,
+    monospace;
+  letter-spacing: 0.06em;
+  text-align: center;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.codeTools {
+  gap: 10px;
+}
+.saveCode:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

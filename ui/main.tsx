@@ -59,12 +59,13 @@ import {
   type Profile,
   type Tip,
   type Session,
+  type SignedIn,
   type Entry,
   type Kind,
   type Reply,
 } from "./api";
 import { LessonForm, FeedbackForm, Login, Modal, Pending } from "./forms";
-import { PasswordForm } from "./account";
+import { PasswordForm, RecoveryCode } from "./account";
 import { Player } from "./Player";
 import { Transcript } from "./Transcript";
 
@@ -120,6 +121,7 @@ type Dialog =
   | "Import responses"
   | "Account"
   | "Change password"
+  | "Recovery code"
   | "Class check-in"
   | "Export lesson";
 const disconnected =
@@ -190,6 +192,7 @@ function App() {
     [menu, toggle] = useState(false);
   const [intent, want] = useState<Dialog | Page>();
   const [openReplies, preferReplies] = useState(false);
+  const [code, showCode] = useState({ code: "", rotated: false });
   const [allTips, showAllTips] = useState(false);
   const [alerts, setAlerts] = useState(() => window.Notification?.permission);
   const working = useRef(new Set<string>());
@@ -412,21 +415,39 @@ function App() {
     await list();
   }
   function login(name: string, password: string, create: boolean) {
-    task(async () => {
-      const s = await api<{ name: string }>("session", "POST", {
-        name,
-        password,
-        create,
-      });
-      identity.current++;
-      account({ ...session, ...s });
-      const items = await list();
-      if (intent) {
-        route(intent);
-        want(undefined);
-      } else
-        await view(items?.find((x) => x.state === "ready")?.id || "example");
-    });
+    task(async () =>
+      enter(
+        await api<SignedIn>("session", "POST", { name, password, create }),
+        false,
+      ),
+    );
+  }
+  function recover(name: string, code: string, password: string) {
+    task(async () =>
+      enter(
+        await api<SignedIn>("session/recover", "POST", {
+          name,
+          code,
+          password,
+        }),
+        true,
+      ),
+    );
+  }
+  async function enter({ recovery, ...s }: SignedIn, rotated: boolean) {
+    identity.current++;
+    account({ ...session, ...s });
+    const items = await list();
+    if (recovery) {
+      showCode({ code: recovery, rotated });
+      open("Recovery code");
+    } else await arrive(items);
+  }
+  async function arrive(items?: Entry[]) {
+    if (intent) {
+      route(intent);
+      want(undefined);
+    } else await view(items?.find((x) => x.state === "ready")?.id || "example");
   }
   function submit(profile: Profile, file?: File) {
     task(async () => {
@@ -1485,7 +1506,21 @@ function App() {
           />
         );
       case "Workspace":
-        return <Login submit={login} />;
+        return <Login submit={login} recover={recover} />;
+      case "Recovery code":
+        return (
+          <RecoveryCode
+            name={session.name ?? ""}
+            {...code}
+            done={() =>
+              task(async () => {
+                showCode({ code: "", rotated: false });
+                open();
+                await arrive(entries);
+              })
+            }
+          />
+        );
       case "Account":
         return (
           <div className="stack">
@@ -1822,6 +1857,7 @@ function App() {
         <Modal
           key={dialog}
           busy={busy}
+          locked={dialog === "Recovery code"}
           title={dialog}
           close={() => open()}
           cancel={

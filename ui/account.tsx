@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { KeyRound } from "lucide-react";
+import { KeyRound, Copy, Download } from "lucide-react";
+import { save } from "./api";
+import "./account.css";
 
 export function PasswordForm({
   submit,
@@ -59,5 +61,76 @@ export function PasswordForm({
         Change password
       </button>
     </form>
+  );
+}
+export function RecoveryCode({
+  name,
+  code,
+  rotated,
+  done,
+}: {
+  name: string;
+  code: string;
+  rotated: boolean;
+  done: () => void;
+}) {
+  const [saved, keep] = useState(false),
+    [copied, mark] = useState("");
+  return (
+    <div className="stack">
+      <p>
+        {rotated
+          ? "We reset your password. Your old recovery code no longer works, so here’s a new one. "
+          : "If you forget your password, this code lets you choose a new one. "}
+        We show it only now and can’t look it up later.
+      </p>
+      <output className="recoveryCode" aria-label="Recovery code">
+        {code}
+      </output>
+      <div className="wrap codeTools">
+        <button
+          type="button"
+          className="lineBtn"
+          onClick={() =>
+            navigator.clipboard
+              .writeText(code)
+              .then(() => mark("Copied"))
+              .catch(() => mark("Select the code and copy it"))
+          }
+        >
+          <Copy />
+          {copied || "Copy"}
+        </button>
+        <button
+          type="button"
+          className="lineBtn"
+          onClick={() =>
+            save(
+              "Cadence recovery code.txt",
+              `Cadence recovery code for ${name}\n\n${code}\n\nOn the sign-in screen, choose “Forgot your password?” and enter this code. It works once. We give you a new one when you use it.\n`,
+            )
+          }
+        >
+          <Download />
+          Download
+        </button>
+      </div>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={saved}
+          onChange={(e) => keep(e.target.checked)}
+        />
+        I’ve saved this code somewhere safe.
+      </label>
+      <button
+        type="button"
+        className="primary saveCode"
+        disabled={!saved}
+        onClick={done}
+      >
+        Continue
+      </button>
+    </div>
   );
 }
