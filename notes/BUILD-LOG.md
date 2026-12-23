@@ -1,3 +1,6 @@
+# Build log
+
+Long-running jobs started during the build, each with its resume command and log path.
 
 ## 2026-12-23 step 3 end-to-end check
 

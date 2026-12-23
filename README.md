@@ -40,7 +40,7 @@ This release targets one private workstation. Use an encrypted disk, a separate 
 
 The default state folder is **state** next to run.py. Set CADENCE_HOME to a private absolute path before startup to override it. Stop the server before copying the entire folder for backup or restore. Protect backups and exported reports separately. Remove lessons from the library to queue deletion, or remove replies separately. Keep the service running until deletion completes. File removal does not wipe external copies or guarantee forensic erasure. Check school policy and recording permissions before use.
 
-One analysis runs at a time. A restart recovers interrupted jobs from local inputs. For a failed job check disk space, run Setup.cmd to restore dependencies and weights, then retry. If a recording cannot be decoded, export a standard MP4 with H.264 video and AAC audio. A missing channel is flagged. Review available evidence and try a clearer recording. The system cannot identify who spoke or whose hands were visible. It does not measure understanding from facial expressions, pitch or student sentiment.
+One analysis runs at a time. A job whose worker stops is picked up again once its two-minute lease runs out, starting from the upload in object storage, up to three attempts. For a failed job check disk space, run Setup.cmd to restore dependencies and weights, then retry. If a recording cannot be decoded, export a standard MP4 with H.264 video and AAC audio. A missing channel is flagged. Review available evidence and try a clearer recording. The system cannot identify who spoke or whose hands were visible. It does not measure understanding from facial expressions, pitch or student sentiment.
 
 ## Database and storage
 
