@@ -784,7 +784,7 @@ def test_the_accounts_downgrade_refuses_to_drop_account_state(scratch, user):
         c.execute(f"update users set {user}")
     with pytest.raises(RuntimeError, match="0004"):
         migrate(scratch, "0003", down=True)
-    assert version(scratch) == "0004"
+    assert version(scratch) == "0006"
 
 
 def test_the_accounts_downgrade_refuses_while_a_workspace_is_being_deleted(scratch):
@@ -795,7 +795,25 @@ def test_the_accounts_downgrade_refuses_while_a_workspace_is_being_deleted(scrat
         )
     with pytest.raises(RuntimeError, match="being deleted"):
         migrate(scratch, "0003", down=True)
-    assert version(scratch) == "0004"
+    assert version(scratch) == "0006"
+
+
+def test_a_refused_downgrade_leaves_every_migration_in_place(scratch):
+    tenant = uuid.uuid4()
+    with psycopg.connect(scratch, autocommit=True) as c:
+        c.execute("insert into tenants(id,name) values(%s,'t')", (tenant,))
+        c.execute(
+            "insert into users(id,tenant_id,issuer,subject,name,secret,role,state) values(%s,%s,'local','u','u','x','admin','deleting')",
+            (uuid.uuid4(), tenant),
+        )
+    with pytest.raises(RuntimeError, match="0004"):
+        migrate(scratch, "0003", down=True)
+    assert version(scratch) == "0006"
+    with psycopg.connect(scratch) as c:
+        failure = c.execute(
+            "select 1 from information_schema.columns where table_name='lessons' and column_name='failure'"
+        ).fetchone()
+    assert failure
 
 
 def test_the_accounts_downgrade_runs_on_a_database_without_account_state(scratch):

@@ -13,6 +13,7 @@ engine = create_engine(
     url.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool
 )
 with engine.connect() as connection:
-    context.configure(connection=connection, transaction_per_migration=True)
+    # One transaction for the whole run, so a downgrade that refuses part-way changes nothing.
+    context.configure(connection=connection, transaction_per_migration=False)
     with context.begin_transaction():
         context.run_migrations()
