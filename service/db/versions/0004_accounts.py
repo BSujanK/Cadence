@@ -143,7 +143,42 @@ def upgrade():
         third.swap(signature, signature, body)
 
 
+def refuse_lossy_downgrade():
+    """0003 has nowhere to keep these, so dropping them would revive or unlock accounts."""
+    found = (
+        op.get_bind()
+        .exec_driver_sql("""select
+          (select count(*) from tenants where state='deleting'),
+          (select count(*) from users where state='deleting'),
+          (select count(*) from users where must_change),
+          (select count(*) from users where recovery is not null)""")
+        .one()
+    )
+    tenants, deleting, temporary, codes = found
+    problems = []
+    if tenants or deleting:
+        problems.append(
+            f"{tenants} workspaces and {deleting} accounts are being deleted. Keep the"
+            " service running until the sweeper has removed them"
+        )
+    if temporary:
+        problems.append(
+            f"{temporary} accounts still have an admin-issued temporary password. Have"
+            " them sign in and choose their own, or remove them"
+        )
+    if codes:
+        problems.append(
+            f"{codes} accounts have recovery codes, which 0003 cannot store, so the codes"
+            " will stop working. To accept that, run: update users set recovery=null"
+        )
+    if problems:
+        raise RuntimeError(
+            "Not downgrading 0004: " + "; ".join(problems) + ". Then run it again."
+        )
+
+
 def downgrade():
+    refuse_lossy_downgrade()
     for signature, body in EARLIER.items():
         third.swap(signature, signature, body)
     op.execute("""alter table users

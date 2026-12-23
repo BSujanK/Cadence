@@ -2,12 +2,14 @@ import json
 import re
 import secrets
 import threading
+import uuid
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
 from service import data, live, main
+from tests.conftest import create, drop, migrate, on, settings
 from tests.test_storage import VIDEO, complete, send
 from tests.test_storage import studio as studio  # noqa: PLC0414 - expose the shared pytest fixture
 from tests.test_studio import client as client  # noqa: PLC0414 - expose the shared pytest fixture
@@ -720,3 +722,62 @@ def test_a_sign_in_with_the_temporary_password_in_flight_gets_no_session(
     resume = paused_sign_in(monkeypatch, "teach", "temporary pass 1")
     first_sign_in()
     assert resume() == (401, None)
+
+
+@pytest.fixture
+def scratch():
+    """A database of its own, for tests that migrate up and down."""
+    owner = settings()["CADENCE_ADMIN_URL"]
+    name = create(owner)
+    try:
+        url = on(owner, name)
+        migrate(url)
+        yield url
+    finally:
+        drop(owner, name)
+
+
+def version(url):
+    with psycopg.connect(url) as c:
+        return c.execute("select version_num from alembic_version").fetchone()[0]
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        "state='deleting'",
+        "must_change=true",
+        "recovery='$argon2id$x'",
+    ],
+)
+def test_the_accounts_downgrade_refuses_to_drop_account_state(scratch, user):
+    tenant = uuid.uuid4()
+    with psycopg.connect(scratch, autocommit=True) as c:
+        c.execute("insert into tenants(id,name) values(%s,'t')", (tenant,))
+        c.execute(
+            "insert into users(id,tenant_id,issuer,subject,name,secret,role) values(%s,%s,'local','u','u','x','admin')",
+            (uuid.uuid4(), tenant),
+        )
+        c.execute(f"update users set {user}")
+    with pytest.raises(RuntimeError, match="0004"):
+        migrate(scratch, "0003", down=True)
+    assert version(scratch) == "0004"
+
+
+def test_the_accounts_downgrade_refuses_while_a_workspace_is_being_deleted(scratch):
+    with psycopg.connect(scratch, autocommit=True) as c:
+        c.execute(
+            "insert into tenants(id,name,state) values(%s,'t','deleting')",
+            (uuid.uuid4(),),
+        )
+    with pytest.raises(RuntimeError, match="being deleted"):
+        migrate(scratch, "0003", down=True)
+    assert version(scratch) == "0004"
+
+
+def test_the_accounts_downgrade_runs_on_a_database_without_account_state(scratch):
+    with psycopg.connect(scratch, autocommit=True) as c:
+        c.execute("insert into tenants(id,name) values(%s,'t')", (uuid.uuid4(),))
+    migrate(scratch, "0003", down=True)
+    assert version(scratch) == "0003"
+    migrate(scratch)
