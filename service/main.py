@@ -183,6 +183,10 @@ app.add_middleware(
 async def invalid(req, exc):
     if any(e["loc"] == ("body", "password") for e in exc.errors()):
         return JSONResponse({"detail": "Use a password of 12 to 128 characters."}, 422)
+    if any(e["loc"] == ("body", "temporary") for e in exc.errors()):
+        return JSONResponse(
+            {"detail": "Use a temporary password of 12 to 128 characters."}, 422
+        )
     if any(e["loc"] == ("body", "retention_days") for e in exc.errors()):
         return JSONResponse({"detail": "Choose between 30 and 730 days."}, 422)
     return JSONResponse(
@@ -275,6 +279,12 @@ class Retention(BaseModel):
     retention_days: int = Field(ge=30, le=730, strict=True)
     # Needed only to shorten it, since that deletes lessons.
     password: str | None = Field(None, min_length=1, max_length=128)
+
+
+class MemberReset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=1, max_length=128)
+    temporary: str = Field(min_length=12, max_length=128)
 
 
 class Confirm(BaseModel):
@@ -766,6 +776,27 @@ def drop_member(uid: str, body: Confirm, person=_ADMIN):
     with db(True, person["tenant"]) as c:
         record(c, person, "member_removed", uid, name=remove_member(c, uid))
     return {"queued": True}
+
+
+@app.post("/api/members/{uid}/password")
+def reset_member(uid: str, body: MemberReset, person=_ADMIN):
+    if not data.is_id(uid):
+        fail(404, "Member unavailable.")
+    if uid == str(person["id"]):
+        fail(409, "To change your own password, use Change password.")
+    check_password(person, body.password, "Check your password.")
+    hashed = ph.hash(body.temporary)
+    with db(True, person["tenant"]) as c:
+        # A sign-in in flight with the old password fails begin()'s hash check.
+        member = c.execute(
+            "update users set secret=%s,must_change=true where id=%s and state='active' and role='teacher' returning name",
+            (hashed, uid),
+        ).fetchone()
+        if not member:
+            fail(404, "Member unavailable.")
+        c.execute("delete from sessions where user_id=%s", (uid,))
+        record(c, person, "member_reset", uid, name=member["name"])
+        return c.execute(MEMBER + " where id=%s", (uid,)).fetchone()
 
 
 @app.get("/api/upload/space")
