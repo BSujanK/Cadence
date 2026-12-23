@@ -297,6 +297,7 @@ def test_sweeper_deletes_a_lesson_written_after_its_owner_was_removed(client, ad
         "insert into jobs(tenant_id,lesson_id,kind) values(%s,%s,'analyze')",
         (owner["tenant"], late),
     )
+    assert jobs_after_one_pass(admin, late) == ["cancelled"]
     for _ in range(3):
         data.sweep()
     assert not admin.execute("select 1 from lessons where id=%s", (late,)).fetchone()
@@ -323,6 +324,13 @@ def test_other_workspace_cannot_list_or_remove_members(client, admin):
     assert admin.execute(
         "select state from users where id=%s", (member["id"],)
     ).fetchone() == {"state": "active"}
+
+
+def jobs_after_one_pass(admin, uid):
+    """Mark without cleaning up, since removing the lesson also removes its jobs."""
+    admin.execute("select * from cadence_sweep()")
+    rows = admin.execute("select state from jobs where lesson_id=%s", (uid,))
+    return [r["state"] for r in rows.fetchall()]
 
 
 def sweep_all():
@@ -426,6 +434,7 @@ def test_sweeper_deletes_lessons_older_than_the_workspace_retention(client, admi
         "insert into jobs(tenant_id,lesson_id,kind) values(%s,%s,'analyze')",
         (owner["tenant"], old),
     )
+    assert jobs_after_one_pass(admin, old) == ["cancelled"]
     sweep_all()
     assert not admin.execute("select 1 from lessons where id=%s", (old,)).fetchone()
     assert data.store.size(play(old, owner)) is None
