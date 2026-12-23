@@ -49,16 +49,18 @@ for family, snapshot, files in [
         "Xenova/nli-deberta-v3-xsmall/resolve/2a4f614a701367a02d51389039afc998faeda637",
         ["config.json", "tokenizer.json", "onnx/model_quantized.onnx"],
     ),
-    (
-        "tagger",
-        "BSujanK/cadence-grammar-tagger/resolve/3f5c70a1cd14bacb43fda6951d449f37c6fc3b63",
-        ["config.json", "tokenizer.json", "tagger_quantized.onnx"],
-    ),
 ]:
     for file in files:
         SOURCES[family + "/" + file.split("/")[-1]] = (
             "https://huggingface.co/" + snapshot + "/" + file
         )
+# Trained for Cadence and published nowhere, so there is no address to fetch: the files are copied into
+# weights/ by hand and must match models.lock like the downloaded ones.
+for family, files in [
+    ("tagger", ["config.json", "tokenizer.json", "tagger_quantized.onnx"]),
+]:
+    for file in files:
+        SOURCES[family + "/" + file] = None
 
 
 def sha(path):
@@ -78,6 +80,11 @@ def fetch(name):
     p.parent.mkdir(exist_ok=True, parents=True)
     if p.exists() and sha(p) == expected.get(name):
         return name, expected[name]
+    if SOURCES[name] is None:
+        raise ValueError(
+            "Model missing or changed, and it has no download: copy it to weights/"
+            + name
+        )
     temp = p.with_suffix(".part")
     mismatched = False
     for i in range(3):

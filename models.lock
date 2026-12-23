@@ -16,7 +16,7 @@
   "nli/config.json": "ec0bd14cc28640326474399cd61d38ccd52b64900228799d0f81debda8c4bc53",
   "nli/tokenizer.json": "a86f883318afa11c8c10466f1bf4efaeb6ded28a52cbe57217a8fa0d0a2a87df",
   "nli/model_quantized.onnx": "3fac2500c45c75af42c7711de0d1b93d59577456100208be0dc1f9e8811946b6",
-  "tagger/config.json": "770e8670e5f7bf5cb5fb3b90805b7b4c5a74662e3fd9a61e382c0b1ea5fc2938",
-  "tagger/tokenizer.json": "79ea220416a57ca8acdf069d71875d5d2ddadef66021aeb6c120a7c546c04344",
-  "tagger/tagger_quantized.onnx": "43860606723d00eeeb0df8b2e9413304ba90983c958f545985d9dc73599ea570"
+  "tagger/config.json": "b6340a05cd333b5afb56d3d7c5152cbb94b3f315d06ec3f28b63a13480516848",
+  "tagger/tokenizer.json": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+  "tagger/tagger_quantized.onnx": "563843618685fab56f4f6cb0064c70efe60fdea0c498ff0b2cbb66bb12175824"
 }

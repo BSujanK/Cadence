@@ -1,3 +1,5 @@
+import hashlib
+import json
 import socket
 import sys
 
@@ -33,3 +35,20 @@ def test_running_cadence_returns_before_port_and_digest_checks(monkeypatch, call
     monkeypatch.setattr(sys, "argv", ["run.py", "--no-browser"])
     run.start()
     assert calls == []
+
+
+def test_startup_refuses_a_model_file_with_the_wrong_digest(monkeypatch, tmp_path):
+    monkeypatch.setattr(run, "BASE", tmp_path)
+    model = tmp_path / "weights/tone/model_quantized.onnx"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"other weights")
+    (tmp_path / "models.lock").write_text(
+        json.dumps(
+            {"tone/model_quantized.onnx": hashlib.sha256(b"pinned weights").hexdigest()}
+        )
+    )
+    with pytest.raises(SystemExit, match="Model file missing or changed"):
+        run.verify()
+    model.write_bytes(b"pinned weights")
+    with pytest.raises(SystemExit, match="Missing application file"):
+        run.verify()

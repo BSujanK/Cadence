@@ -82,7 +82,7 @@ def test_local_models_and_uncertain_audio():
     )
     assert not explain.statement("Is velocity speed without direction?")
     s = explain.analyze(passage("The molecules is moving."), report, profile)
-    assert s["corrected"] == "The molecules are moving."
+    assert s["corrected"] == "The molecule is moving."
     assert "Grammar" in s["reasons"]
 
 
