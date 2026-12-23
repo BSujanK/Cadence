@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -56,9 +57,19 @@ THRESHOLDS = (0.5, 0.7, 0.8, 0.9, 0.92, 0.95)
 TOLERANCE = {"onnx_fp32": {"max_dp": 1e-3, "argmax_agreement": 1.0},
              "onnx_fp16_cuda": {"max_dp": 0.02, "argmax_agreement": 0.99},
              "onnx_int8_cpu": {"argmax_agreement": 0.98}}
-SCHEMES = {"per_tensor": {},
-           "per_channel_reduce_range": {"per_channel": True, "reduce_range": True},
-           "per_channel_matmul_only": {"per_channel": True, "op_types_to_quantize": ["MatMul"]}}
+# Quantizing every MatMul breaks DeBERTa-v3-large, so the later schemes keep parts of it in fp32: MatMulConstBOnly
+# skips the activation-by-activation attention products, and the pattern drops the feed-forward layers.
+CONSTANT_B = {"per_channel": True, "reduce_range": True, "extra_options": {"MatMulConstBOnly": True}}
+FFN_OUTPUT = r"layer\.\d+/output/dense/"
+FFN = r"layer\.\d+/(intermediate|output)/dense/"
+SCHEMES = {  # name: (quantize_dynamic options, pattern of node names left in fp32)
+    "per_tensor": ({}, None),
+    "per_channel_reduce_range": ({"per_channel": True, "reduce_range": True}, None),
+    "weights_only": ({**CONSTANT_B, "op_types_to_quantize": ["MatMul", "Gather"]}, None),
+    "weights_only_fp32_ffn_output": ({**CONSTANT_B, "op_types_to_quantize": ["MatMul", "Gather"]}, FFN_OUTPUT),
+    "weights_only_fp32_ffn": ({**CONSTANT_B, "op_types_to_quantize": ["MatMul", "Gather"]}, FFN),
+    "attention_only_fp32_embeddings": ({**CONSTANT_B, "op_types_to_quantize": ["MatMul"]}, FFN),
+}
 OUT = "/kaggle/working/nli-large/"
 TMP = "/tmp/nli-large/"
 os.makedirs(OUT, exist_ok=True)
@@ -336,14 +347,17 @@ del session
 
 # The int8 scheme is picked by closeness to PyTorch on the validation pairs, never by gold labels.
 report["int8_schemes"] = {}
-for name, options in SCHEMES.items():
+nodes = [n.name for n in onnx.load(TMP + "fp32.onnx").graph.node if n.op_type == "MatMul"]
+for name, (options, keep) in SCHEMES.items():
     path = TMP + name + ".onnx"
-    quantize_dynamic(TMP + "fp32.onnx", path, weight_type=QuantType.QInt8, **options)
+    excluded = [n for n in nodes if keep and re.search(keep, n)]
+    assert bool(excluded) == bool(keep), (name, nodes[:20])
+    quantize_dynamic(TMP + "fp32.onnx", path, weight_type=QuantType.QInt8, nodes_to_exclude=excluded, **options)
     prob = single(predictor(tok, labels, onnx_forward(cpu_session(path))), VALID)
     report["int8_schemes"][name] = {
         "argmax_agreement": float((prob.argmax(1) == reference["validation150"].argmax(1)).mean()),
         "mean_dp": float(np.abs(prob - reference["validation150"]).mean()),
-        "bytes": os.path.getsize(path)}
+        "matmuls_left_fp32": len(excluded), "bytes": os.path.getsize(path)}
     print(name, report["int8_schemes"][name], flush=True)
 chosen = max(report["int8_schemes"], key=lambda n: (report["int8_schemes"][n]["argmax_agreement"],
                                                     -report["int8_schemes"][n]["mean_dp"]))
