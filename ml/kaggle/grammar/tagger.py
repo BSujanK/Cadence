@@ -315,7 +315,7 @@ for name, short, lr in STUDENTS:
     encoded = [e for e in encoded if len(e[0]) <= 128]
     torch.manual_seed(11)
     model = AutoModelForTokenClassification.from_pretrained(
-        name, num_labels=len(LABELS), id2label=dict(enumerate(LABELS)), label2id=L2I).to(DEV)
+        name, num_labels=len(LABELS), id2label=dict(enumerate(LABELS)), label2id=L2I, dtype=torch.float32).to(DEV)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     steps = EPOCHS * ((len(encoded) + BATCH - 1) // BATCH)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.1, anneal_strategy="linear")

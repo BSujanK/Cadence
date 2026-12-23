@@ -122,7 +122,8 @@ def train(rows, seed):
     random.seed(seed)
     torch.manual_seed(seed)
     model = AutoModelForSequenceClassification.from_pretrained(
-        BASE, num_labels=3, id2label=dict(enumerate(ORDER)), label2id={k: i for i, k in enumerate(ORDER)}).to(DEV)
+        BASE, num_labels=3, id2label=dict(enumerate(ORDER)), label2id={k: i for i, k in enumerate(ORDER)},
+        dtype=torch.float32).to(DEV)
     opt = torch.optim.AdamW(model.parameters(), lr=LR, weight_decay=0.01)
     steps = EPOCHS * ((len(rows) + BATCH - 1) // BATCH)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=LR, total_steps=steps, pct_start=0.1, anneal_strategy="linear")
@@ -169,7 +170,7 @@ report["chosen"] = best[1]
 model, ft_prob = best[2], best[3]
 
 zs_tok = AutoTokenizer.from_pretrained(ZS)
-zs = AutoModelForSequenceClassification.from_pretrained(ZS).to(DEV).eval()
+zs = AutoModelForSequenceClassification.from_pretrained(ZS, dtype=torch.float32).to(DEV).eval()
 ENTAIL = {k.lower(): v for k, v in zs.config.label2id.items()}["entailment"]
 report["zero_shot_labels"] = zs.config.id2label
 
