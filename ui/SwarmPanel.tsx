@@ -208,7 +208,7 @@ export function SwarmPanel({
             </select>
           </div>
           <p className="rehearsalNote">
-            Practise your lesson on {agents.length} imagined students. Pick one
+            Practice your lesson on {agents.length} imagined students. Pick one
             to see what they might find hard to follow.
           </p>
           <div
