@@ -7,6 +7,7 @@ import {
   ArrowRight,
   BookOpen,
   MessagesSquare,
+  Info,
 } from "lucide-react";
 import { api, fmt, save, type Lesson } from "./api";
 import "./simplify.css";
@@ -28,6 +29,7 @@ type Suggestion = {
   source: string | null;
   reference: string | null;
   corrected: string | null;
+  conflict?: number | null;
   reasons: Partial<Record<Category, string>>;
 };
 type Evidence = {
@@ -314,6 +316,28 @@ export function Simplify({
                     {why}
                   </p>
                 ))}
+                {!!x.conflict && (
+                  <>
+                    <button
+                      type="button"
+                      className="strength"
+                      popoverTarget={"conflict-" + x.index}
+                    >
+                      {x.conflict >= 0.96 ? "Strong" : "Possible"} conflict
+                      <Info />
+                    </button>
+                    <div
+                      id={"conflict-" + x.index}
+                      className="strengthTip"
+                      popover="auto"
+                    >
+                      We flag a statement only when our model scores the
+                      conflict at 92 out of 100 or higher. 96 or higher shows as
+                      strong, and 92 to 95 as possible. The score can be wrong,
+                      so compare both statements yourself.
+                    </div>
+                  </>
+                )}
                 {x.corrected && x.draft !== x.corrected && (
                   <p>
                     <b>Possible correction</b>
