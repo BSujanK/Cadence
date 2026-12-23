@@ -634,5 +634,112 @@
    "sha256": "7f9d420b616691c5b575bab8839719aefbddc656d8e1316519414b097ce43e3d"
   }
  },
- "total_seconds": 1648
+ "total_seconds": 1648,
+ "test300": {
+  "set": "nli/test300.json",
+  "pairs": 300,
+  "statements": 128,
+  "contradictions": 100,
+  "fp16_sha256": "e158e5491b52e3ad9262c2db55a7e90c791cf369ef67a19ccded003c624b280e",
+  "gpu": "Tesla T4",
+  "onnxruntime": "1.32.0",
+  "tokenizers": "0.23.3",
+  "shipped@0.92": {
+   "threshold": 0.92,
+   "accuracy": 0.6733,
+   "tp": 59,
+   "fp": 6,
+   "fn": 41,
+   "precision": 0.9077,
+   "recall": 0.59,
+   "accuracy_ci95": [
+    0.6182,
+    0.7246
+   ],
+   "precision_ci95": [
+    0.8387,
+    0.9701
+   ],
+   "recall_ci95": [
+    0.4952,
+    0.6857
+   ]
+  },
+  "large_fp16@0.56": {
+   "threshold": 0.56,
+   "accuracy": 0.86,
+   "tp": 95,
+   "fp": 1,
+   "fn": 5,
+   "precision": 0.9896,
+   "recall": 0.95,
+   "accuracy_ci95": [
+    0.8188,
+    0.8963
+   ],
+   "precision_ci95": [
+    0.9681,
+    1.0
+   ],
+   "recall_ci95": [
+    0.9029,
+    0.9899
+   ]
+  },
+  "large_fp16@0.92": {
+   "threshold": 0.92,
+   "accuracy": 0.86,
+   "tp": 88,
+   "fp": 1,
+   "fn": 12,
+   "precision": 0.9888,
+   "recall": 0.88,
+   "accuracy_ci95": [
+    0.8188,
+    0.8963
+   ],
+   "precision_ci95": [
+    0.9659,
+    1.0
+   ],
+   "recall_ci95": [
+    0.8144,
+    0.9394
+   ]
+  },
+  "paired_difference_from_shipped@0.92": {
+   "large_fp16@0.56": {
+    "accuracy": {
+     "difference": 0.1867,
+     "ci95": [
+      0.1362,
+      0.2365
+     ]
+    },
+    "recall": {
+     "difference": 0.36,
+     "ci95": [
+      0.2727,
+      0.4554
+     ]
+    }
+   },
+   "large_fp16@0.92": {
+    "accuracy": {
+     "difference": 0.1867,
+     "ci95": [
+      0.1362,
+      0.2365
+     ]
+    },
+    "recall": {
+     "difference": 0.29,
+     "ci95": [
+      0.1863,
+      0.3936
+     ]
+    }
+   }
+  }
+ }
 }
