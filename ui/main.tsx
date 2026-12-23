@@ -66,7 +66,15 @@ import { Player } from "./Player";
 import { Transcript } from "./Transcript";
 
 import { SwarmPanel } from "./SwarmPanel";
-import { PopTitle, Burst, Eyes, MotionSwitch, Tape, Footer } from "./Playful";
+import {
+  PopTitle,
+  Burst,
+  Eyes,
+  MotionSwitch,
+  Tape,
+  Footer,
+  isStill,
+} from "./Playful";
 import "@astryxdesign/core/astryx.css";
 import {
   QrCode,
@@ -157,11 +165,7 @@ function Meter({
   );
 }
 function App() {
-  const [quiet, reduce] = useState(
-    () =>
-      matchMedia("(prefers-reduced-motion: reduce)").matches ||
-      localStorage.getItem("quiet") === "true",
-  );
+  const [quiet, reduce] = useState(isStill);
   const [session, account] = useState<Session>({ name: null, subjects: [] }),
     [entries, setEntries] = useState<Entry[]>([]),
     [more, setMore] = useState(false);
