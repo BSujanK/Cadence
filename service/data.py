@@ -124,9 +124,7 @@ def drop_raw(target):
 def sweep():
     try:
         with db(True) as c:
-            targets = c.execute(
-                "select * from cadence_sweep(to_timestamp(%s))", (now(),)
-            ).fetchall()
+            targets = c.execute("select * from cadence_sweep()").fetchall()
     except OperationalError:
         log.warning("delete_pending")
         return

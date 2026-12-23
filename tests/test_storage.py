@@ -20,9 +20,11 @@ from tests.test_studio import register
 VIDEO = b"\x00\x00\x00\x18ftypmp42" + bytes(range(28))
 
 
-def later(monkeypatch, hours):
-    now = data.now()
-    monkeypatch.setattr(data, "now", lambda: now + int(hours * 3600))
+def age(admin, hours):
+    """Move every job and lesson timestamp back, since the sweeper reads the database clock."""
+    step = f"{hours} hours"
+    admin.execute("update jobs set updated=updated-%s::interval", (step,))
+    admin.execute("update lessons set created=created-%s::interval", (step,))
 
 
 def objects(prefix):
@@ -59,17 +61,17 @@ def test_raw_upload_is_kept_only_for_the_tenant_retention_window(
     finishing_child(monkeypatch)
     data.process(job(uid), threading.Event())
     raw = f"{TENANT}/{uid}/upload"
-    later(monkeypatch, 23.9)
+    age(admin, 23.9)
     data.sweep()
     assert data.store.size(raw) is not None
-    later(monkeypatch, 24.1)
+    age(admin, 0.2)
     data.sweep()
     media = row(uid)["media"]
     assert data.store.size(raw) is None and "upload" not in media
     assert data.store.size(media["play"]) is not None and row(uid)["state"] == "ready"
 
 
-def test_unfinished_upload_is_removed_after_a_day(home, monkeypatch):  # noqa: F811
+def test_unfinished_upload_is_removed_after_a_day(home, admin):  # noqa: F811
     with data.db(True, TENANT) as c:
         uid = c.execute(
             "insert into lessons(id,tenant_id,owner_id,state,stage) values(gen_random_uuid(),%s,%s,'uploading','Uploading') returning id",
@@ -81,10 +83,10 @@ def test_unfinished_upload_is_removed_after_a_day(home, monkeypatch):  # noqa: F
             "update lessons set media=%s where id=%s",
             (Jsonb({"upload": raw, "multipart": upload}), uid),
         )
-    later(monkeypatch, 23.9)
+    age(admin, 23.9)
     data.sweep()
     assert row(uid)["state"] == "uploading"
-    later(monkeypatch, 24.1)
+    age(admin, 0.2)
     data.sweep()
     assert row(uid) is None and not data.store.parts(upload).exists()
 

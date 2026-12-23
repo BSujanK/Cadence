@@ -113,3 +113,8 @@ def test_app_role_cannot_bypass_row_level_security(clean):
     assert set(TABLES.split(",")) <= set(owned)
     assert all(t["owner"] != user for t in tables)
     assert all(owned[t]["relrowsecurity"] for t in TABLES.split(","))
+
+
+def test_app_role_cannot_choose_the_sweeper_clock(pair, clean):
+    with raw(clean) as c, pytest.raises(psycopg.errors.UndefinedFunction):
+        c.execute("select * from cadence_sweep(now() + interval '30 days')")
