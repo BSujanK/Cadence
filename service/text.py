@@ -1,4 +1,4 @@
-"""Inference shared with training. NumPy-only classifier weights, no pickle loader."""
+"""CPU inference for note matching and comment tone. ONNX weights only, no pickle loader."""
 
 import json
 import re
@@ -51,61 +51,51 @@ def embed(texts):
     return np.vstack(batches) if batches else np.empty((0, 384))
 
 
-@lru_cache(maxsize=1)
-def head():
-    return json.loads((ROOT / "ml/sentiment.json").read_text())
-
-
-def sentiment(texts):
-    h = head()
-    if not h["enabled"]:
-        return ["Uncertain"] * len(texts)
-    raw = features([clean(t) for t in texts]) @ np.asarray(h["weights"]).T + h["bias"]
-    out = []
-    for text, row in zip(texts, raw):
-        score = np.exp(row - row.max())
-        score /= score.sum()
-        label = h["labels"][int(score.argmax())]
-        allowed = score.max() >= h["threshold"] and len(clean(text).split()) >= 3
-        out.append(label if allowed and label not in h["hidden"] else "Uncertain")
-    return out
+# A deberta-v3-base classifier fine-tuned on DynaSent and synthetic lesson comments (ml/kaggle/tone/train.py).
+SHOWN_AT = 0.75
 
 
 @lru_cache(maxsize=1)
-def polarity():
-    p = ROOT / "weights/polarity"
+def classifier():
+    p = ROOT / "weights/tone"
     t = Tokenizer.from_file(str(p / "tokenizer.json"))
     t.enable_truncation(max_length=128)
     o = ort.SessionOptions()
     o.intra_op_num_threads = 3
-    return t, ort.InferenceSession(
-        str(p / "encoder.onnx"), sess_options=o, providers=["CPUExecutionProvider"]
+    o.enable_cpu_mem_arena = False
+    names = json.loads((p / "config.json").read_text())["id2label"]
+    return (
+        t,
+        ort.InferenceSession(
+            str(p / "model_quantized.onnx"),
+            sess_options=o,
+            providers=["CPUExecutionProvider"],
+        ),
+        [names[str(i)].capitalize() for i in range(len(names))],
     )
 
 
-def features(texts):
-    t, m = polarity()
-    more = []
-    for s in texts:
-        tokens = t.encode(s)
-        logits = m.run(
-            None,
-            {
-                "input_ids": np.array([tokens.ids], np.int64),
-                "attention_mask": np.array([tokens.attention_mask], np.int64),
-            },
-        )[0][0]
-        margin = float(logits[1] - logits[0]) / 8
-        more.append(
-            [margin, abs(margin), min(1, len(s.split()) / 24)]
-            + [
-                0.65 * bool(re.search(r"\b(" + p + r")\b", s))
-                for p in [
-                    "should|could|must|ought|please|request|suggest",
-                    "not|never|no|cannot|hardly|lack|less|too",
-                    "but|however|although|except",
-                    "why|what|how|when|where",
-                ]
-            ]
-        )
-    return np.column_stack([embed(texts), more])
+def tone(text):
+    """Probability of each tone for one comment."""
+    t, m, labels = classifier()
+    tokens = t.encode(text)
+    logits = m.run(
+        None,
+        {
+            "input_ids": np.array([tokens.ids], np.int64),
+            "attention_mask": np.array([tokens.attention_mask], np.int64),
+        },
+    )[0][0]
+    prob = np.exp(logits - logits.max())
+    prob /= prob.sum()
+    return dict(zip(labels, prob.tolist()))
+
+
+def sentiment(texts):
+    out = []
+    for text in texts:
+        scores = tone(text)
+        label = max(scores, key=scores.get)
+        shown = scores[label] >= SHOWN_AT and len(clean(text).split()) >= 3
+        out.append(label if shown and label != "Neutral" else "Uncertain")
+    return out

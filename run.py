@@ -49,7 +49,6 @@ def verify():
         "assets/example.mp4",
         "assets/example.json",
         "assets/example-suggestions.json",
-        "ml/sentiment.json",
     ]:
         if not (BASE / file).is_file():
             raise SystemExit(

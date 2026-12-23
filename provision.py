@@ -23,14 +23,6 @@ SOURCES.update(
         "gesture.task": "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
     }
 )
-SST = "https://huggingface.co/Xenova/distilbert-base-uncased-finetuned-sst-2-english/resolve/0b6928efcb76139cae2c6881d49cda67fe119f42/"
-SOURCES.update(
-    {
-        "polarity/encoder.onnx": SST + "onnx/model_quantized.onnx",
-        "polarity/tokenizer.json": SST + "tokenizer.json",
-    }
-)
-
 
 for family, snapshot, files in [
     (
@@ -58,6 +50,7 @@ for family, snapshot, files in [
 # weights/ by hand and must match models.lock like the downloaded ones.
 for family, files in [
     ("tagger", ["config.json", "tokenizer.json", "tagger_quantized.onnx"]),
+    ("tone", ["config.json", "tokenizer.json", "model_quantized.onnx"]),
 ]:
     for file in files:
         SOURCES[family + "/" + file] = None

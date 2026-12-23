@@ -268,12 +268,9 @@ def test_no_evidence_no_claims():
 
 def test_model_parity_and_abstention():
     texts = ["", "I enjoyed the examples and the lesson was clear.", "Great"]
-    assert text.sentiment(texts) == [
-        "Uncertain",
-        text.sentiment([texts[1]])[0],
-        "Uncertain",
-    ]
-    assert np.isfinite(text.features(texts)).all()
+    assert text.sentiment(texts) == ["Uncertain", "Positive", "Uncertain"]
+    assert text.sentiment([texts[1]]) == ["Positive"]
+    assert np.isfinite([list(text.tone(t).values()) for t in texts]).all()
 
 
 def test_material_retrieval():

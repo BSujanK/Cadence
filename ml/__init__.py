@@ -1,1 +1,1 @@
-"""Reproducible sentiment training experiments."""
+"""Model training and evaluation scripts."""

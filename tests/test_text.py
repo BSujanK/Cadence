@@ -1,46 +1,39 @@
-import json
-
 import numpy as np
 import pytest
 
 from service import text
 
-VECTORS = {
-    "the pacing felt rushed": [1, 0],
-    "the examples were clear": [0, 1],
-    "the lesson was fine": [-1, -1],
+SCORES = {
+    "the pacing felt rushed": [0.8, 0.1, 0.1],
+    "the examples were clear": [0.1, 0.8, 0.1],
+    "the lesson was fine": [0.1, 0.1, 0.8],
+    "it was quite good": [0.2, 0.74, 0.06],
+    "loved it": [0.0, 1.0, 0.0],
 }
 
 
 @pytest.fixture
-def stub_head(monkeypatch):
-    def install(**extra):
-        head = {
-            "enabled": True,
-            "labels": ["Negative", "Positive", "Neutral"],
-            "threshold": 0.75,
-            "weights": [[4, 0], [0, 4], [-4, -4]],
-            "bias": [0, 0, 0],
-            **extra,
-        }
-        monkeypatch.setattr(text, "head", lambda: head)
-
+def stub_tone(monkeypatch):
     monkeypatch.setattr(
-        text, "features", lambda rows: np.array([VECTORS[r] for r in rows], float)
+        text,
+        "tone",
+        lambda row: dict(zip(["Negative", "Positive", "Neutral"], SCORES[row])),
     )
-    return install
 
 
-def test_hidden_label_is_never_shown(stub_head):
-    stub_head(hidden=["Neutral"])
-    assert text.sentiment(list(VECTORS)) == ["Negative", "Positive", "Uncertain"]
+def test_neutral_is_never_shown(stub_tone):
+    assert text.sentiment(list(SCORES)[:3]) == ["Negative", "Positive", "Uncertain"]
 
 
-def test_label_shown_when_not_hidden(stub_head):
-    stub_head(hidden=[])
-    assert text.sentiment(["The lesson was fine"]) == ["Neutral"]
+def test_weak_or_very_short_comments_are_not_labelled(stub_tone):
+    assert text.sentiment(["it was quite good", "loved it"]) == [
+        "Uncertain",
+        "Uncertain",
+    ]
 
 
-def test_shipped_head_hides_neutral():
-    head = json.loads((text.ROOT / "ml/sentiment.json").read_text())
-    assert head["hidden"] == ["Neutral"]
+def test_shipped_model_names_its_outputs_in_config_order():
+    scores = text.tone("The examples were really clear and helpful.")
+    assert list(scores) == ["Negative", "Positive", "Neutral"]
+    assert np.isclose(sum(scores.values()), 1)
+    assert max(scores, key=scores.get) == "Positive"
