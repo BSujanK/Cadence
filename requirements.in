@@ -16,3 +16,7 @@ markdown
 pytest
 ruff
 av<19
+psycopg[binary]
+psycopg-pool
+alembic
+boto3
