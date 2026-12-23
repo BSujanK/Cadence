@@ -868,7 +868,7 @@ function App() {
         <section className="feedbackReport">
           {n ? (
             <>
-              <h3>How clear was the lesson?</h3>
+              <h3>How clear {demo ? "sample " : ""}students said it was</h3>
               <div className="ratingSummary">
                 <div className="ratingAverage">
                   <strong>

@@ -1,12 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
-import {
-  ChevronDown,
-  Download,
-  MessagesSquare,
-  Orbit,
-  Star,
-} from "lucide-react";
+import { ChevronDown, Download, MessagesSquare, Orbit } from "lucide-react";
 import { fmt, save, type Report } from "./api";
 import { simulate, mixes, type Mix } from "./swarm";
 import "./swarm.css";
@@ -76,20 +70,6 @@ function Avatar({ i }: { i: number }) {
   );
 }
 
-const categoryNames = {
-  Terms: "New words",
-  Pace: "Speaking speed",
-  Pause: "Time to answer",
-  Pitch: "Changes in your voice",
-  Hands: "Hand movements",
-};
-const reasons = {
-  Terms: "some new words came up quickly or needed an example",
-  Pace: "parts of the lesson went by quickly",
-  Pause: "there was little time to answer a question",
-  Pitch: "a key word may have been hard to hear",
-  Hands: "there was a lot of movement during an explanation",
-};
 type Props = {
   report: Report;
   title: string;
@@ -126,18 +106,6 @@ export function SwarmPanel({
       );
     const { agents, topics, winner, reviewed, terms } = result;
     const a = agents[selected];
-    const impacts = a.breakdown
-      .filter((b) => b.points > 0)
-      .sort((x, y) => y.points - x.points);
-    const why = impacts.length
-      ? "The main reason for " +
-        a.name +
-        "’s rating is that " +
-        reasons[impacts[0].kind] +
-        "."
-      : "We didn’t find anything that would make the parts we checked harder for " +
-        a.name +
-        " to follow.";
     const download = () =>
       save(
         "Cadence simulated class.txt",
@@ -159,10 +127,10 @@ export function SwarmPanel({
               t.action,
           ),
           "",
-          "How each simulated student rated the lesson",
+          "What each simulated student might ask",
           ...agents.map((s) =>
             [
-              s.name + " · " + s.focus + " · " + s.rating + "/5",
+              s.name + " · " + s.focus,
               s.pick
                 ? fmt(s.pick.t) +
                   " " +
@@ -214,7 +182,7 @@ export function SwarmPanel({
           <div
             className="swarmGrid"
             role="group"
-            aria-label="Individual simulated ratings"
+            aria-label="Simulated students"
           >
             {agents.map((s, i) => (
               <motion.button
@@ -223,15 +191,11 @@ export function SwarmPanel({
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: i * 0.018 }}
                 aria-pressed={i === selected}
-                aria-label={s.name + ", " + s.rating + " out of 5, " + s.focus}
+                aria-label={s.name + ", " + s.focus}
                 onClick={() => select(i)}
               >
                 <Avatar i={i} />
                 <span>{s.name}</span>
-                <b>
-                  <Star fill="currentColor" />
-                  {s.rating}
-                </b>
               </motion.button>
             ))}
           </div>
@@ -270,59 +234,20 @@ export function SwarmPanel({
             ) : (
               <p>No particular part stood out as difficult for {a.name}.</p>
             )}
-            <details>
-              <summary>
-                Why {a.name} gave this lesson {a.rating}/5 <ChevronDown />
-              </summary>
-              <p>{why}</p>
-              {a.pick && (
-                <>
-                  <b>From the transcript</b>
-                  <p>“{a.pick.quote}”</p>
-                </>
-              )}
-              {a.vote && a.vote.id !== a.pick?.id && (
-                <p>
-                  After seeing the other suggestions, {a.name} voted to revisit{" "}
-                  {fmt(a.vote.t)}.
-                </p>
-              )}
+            {a.pick && (
               <details>
                 <summary>
-                  See the numbers <ChevronDown />
+                  From the transcript <ChevronDown />
                 </summary>
-                <p>
-                  This profile allows for about {a.pace} words a minute,{" "}
-                  {a.capacity} new {a.capacity === 1 ? "word" : "words"} at a
-                  time and {Number(a.pause.toFixed(1))}{" "}
-                  {Number(a.pause.toFixed(1)) === 1 ? "second" : "seconds"} to
-                  think after a question.
-                </p>
-                <small>
-                  Each rating starts at 5. These are the points taken off before
-                  rounding to the nearest whole number.
-                </small>
-                <div className="deduct">
-                  {a.breakdown.map((b) => (
-                    <div key={b.kind} className="between">
-                      <span>{categoryNames[b.kind]}</span>
-                      <small>
-                        {!b.count
-                          ? "Couldn’t check"
-                          : b.points === 0
-                            ? "None"
-                            : b.points < 0.005
-                              ? "Under 0.01"
-                              : b.points.toFixed(2)}
-                      </small>
-                    </div>
-                  ))}
-                </div>
-                <small>
-                  Anything we couldn’t check leaves the rating unchanged.
-                </small>
+                <p>“{a.pick.quote}”</p>
               </details>
-            </details>
+            )}
+            {a.vote && a.vote.id !== a.pick?.id && (
+              <p>
+                After seeing the other suggestions, {a.name} chose to revisit{" "}
+                {fmt(a.vote.t)}.
+              </p>
+            )}
           </motion.div>
           <small className="swipeHint">
             Pick a student or swipe the comment to read another.
@@ -330,8 +255,8 @@ export function SwarmPanel({
         </section>
         <small className="simulationNote">
           {demo
-            ? "These ratings and the demo replies are examples. No students took part."
-            : "These are practice ratings. Choose Class replies to see what your students said."}
+            ? "These students and the demo replies are examples. No real students took part."
+            : "These students are imagined. Choose Class replies to see what your students said."}
         </small>
         <section className="swarmVotes">
           <div className="between">
@@ -399,13 +324,13 @@ export function SwarmPanel({
           </p>
           <p>
             Each profile pays more attention to different things, such as new
-            words, how fast you talk or how long you wait for answers. Each gets
-            a separate rating before the vote. Popular suggestions get a small
-            advantage in the vote.
+            words, how fast you talk or how long you wait for answers. Each
+            chooses a part on its own before the vote. Popular suggestions get a
+            small advantage in the vote.
           </p>
           <p>
-            These ratings can help you practice. To find out what students
-            understood, ask them to use the idea in a new example.
+            This can help you practice. To find out what students understood,
+            ask them to use the idea in a new example.
           </p>
         </details>
       </>
