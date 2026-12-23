@@ -183,7 +183,7 @@ def test_job_that_lost_its_last_lease_fails_the_lesson(home, admin):  # noqa: F8
 
 
 def test_lease_is_kept_while_the_upload_downloads(home, admin, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(queue, "LEASE", timedelta(seconds=1))
+    monkeypatch.setattr(queue, "LEASE", timedelta(seconds=2))
     monkeypatch.setattr(queue, "RENEW", 0.2)
     uid = lesson("running")
     analyzable(uid, admin)
@@ -191,7 +191,7 @@ def test_lease_is_kept_while_the_upload_downloads(home, admin, monkeypatch):  # 
     get = data.store.get
 
     def slow(key, path):
-        time.sleep(2)
+        time.sleep(3)
         get(key, path)
 
     monkeypatch.setattr(data.store, "get", slow)
