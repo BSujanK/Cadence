@@ -21,15 +21,17 @@ export function Modal({
   close,
   busy,
   cancel,
+  locked,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   busy: boolean;
   cancel?: () => void;
+  locked?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const leave = busy ? cancel : close;
+  const leave = locked ? undefined : busy ? cancel : close;
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
@@ -62,37 +64,46 @@ export function Modal({
 }
 export function Login({
   submit,
+  recover,
 }: {
   submit: (name: string, password: string, create: boolean) => void;
+  recover: (name: string, code: string, password: string) => void;
 }) {
-  const [create, set] = useState(true);
+  const [mode, set] = useState<"create" | "sign in" | "reset">("create");
+  const create = mode === "create";
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
-        submit(String(f.get("name")), String(f.get("pass")), create);
+        const name = String(f.get("name")),
+          password = String(f.get("pass"));
+        if (mode === "reset") recover(name, String(f.get("code")), password);
+        else submit(name, password, create);
       }}
     >
       <div className="strip">
         <button
           type="button"
           className={create ? "on" : ""}
-          onClick={() => set(true)}
+          onClick={() => set("create")}
         >
           Create workspace
         </button>
         <button
           type="button"
           className={!create ? "on" : ""}
-          onClick={() => set(false)}
+          onClick={() => set("sign in")}
         >
           Sign in
         </button>
       </div>
       <p>
-        Your lessons stay on this computer. Keep your password safe. You can’t
-        reset it online.
+        {mode === "create"
+          ? "Your lessons stay on this computer. When you create the workspace we give you a recovery code. Keep it safe: it’s how you reset a forgotten password."
+          : mode === "reset"
+            ? "Enter the recovery code we gave you and choose a new password. Without the code we can’t reset it, but a teacher can ask their workspace admin for a new account."
+            : "Your lessons stay on this computer."}
       </p>
       <label>
         Username
@@ -106,22 +117,50 @@ export function Login({
           required
         />
       </label>
+      {mode === "reset" && (
+        <label>
+          Recovery code
+          <input
+            name="code"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"
+            maxLength={64}
+            required
+          />
+        </label>
+      )}
       <label>
-        Password
+        {mode === "reset" ? "New password" : "Password"}
         <input
           type="password"
           name="pass"
           minLength={12}
           maxLength={128}
           placeholder="12 characters or more"
-          autoComplete={create ? "new-password" : "current-password"}
+          autoComplete={
+            mode === "sign in" ? "current-password" : "new-password"
+          }
           required
         />
       </label>
       <button className="primary">
         <LockKeyhole />
-        {create ? "Create workspace" : "Sign in"}
+        {create
+          ? "Create workspace"
+          : mode === "reset"
+            ? "Reset password"
+            : "Sign in"}
       </button>
+      {!create && (
+        <button
+          type="button"
+          className="text"
+          onClick={() => set(mode === "reset" ? "sign in" : "reset")}
+        >
+          {mode === "reset" ? "Back to sign in" : "Forgot your password?"}
+        </button>
+      )}
     </form>
   );
 }
@@ -396,8 +435,8 @@ export function LessonForm({
       </details>
       {!d && (
         <label className="check">
-          <input type="checkbox" required />I have permission to process this
-          recording and class data on this computer.
+          <input type="checkbox" required />
+          {session.consent}
         </label>
       )}
       {error && <p role="alert">{error}</p>}
