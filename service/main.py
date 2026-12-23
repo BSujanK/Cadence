@@ -16,6 +16,7 @@ from functools import lru_cache
 from typing import Annotated, Literal
 
 import markdown
+import psycopg
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import (
@@ -1545,14 +1546,31 @@ def open_room(uid: str, request: Request, body: StartRoom, owner=_AUTH):
     return status
 
 
+def room_ended(room):
+    """Rooms also end on sign-out, deletion, expiry or a lost session, off any request."""
+    try:
+        with db(True, room.tenant) as c:
+            who = c.execute(
+                "select name from users where id=%s", (room.owner,)
+            ).fetchone()
+            person = {
+                "id": room.owner,
+                "tenant": room.tenant,
+                "name": who and who["name"],
+            }
+            record(c, person, "checkin_stopped", room.uid)
+    except psycopg.Error:
+        logger.exception("checkin_audit_failed")
+
+
+live.ended = room_ended
+
+
 @app.delete("/api/lesson/{uid}/live")
 def close_room(uid: str, owner=_AUTH):
     with db(tenant=owner["tenant"]) as c:
         lesson(c, uid, owner)
-    if checking_in(uid):
-        live.close(uid=uid)
-        with db(True, owner["tenant"]) as c:
-            record(c, owner, "checkin_stopped", uid)
+    live.close(uid=uid)
     return {"active": False}
 
 

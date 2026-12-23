@@ -2,6 +2,7 @@ import json
 import re
 import secrets
 import threading
+import time
 import uuid
 
 import psycopg
@@ -814,3 +815,53 @@ def test_a_successful_sign_up_does_not_count_towards_the_limit(client, monkeypat
     signup(client)
     for name in ("ann", "bob", "cid"):
         add_teacher(client, name)
+
+
+@pytest.fixture
+def checkin(client, monkeypatch):
+    """A running class check-in on a lesson of the signed-in admin."""
+    monkeypatch.setattr(live, "interfaces", lambda: {"127.0.0.1": "Test"})
+    uid = insert(client)
+    opened = client.post(
+        "/api/lesson/" + uid + "/live", json={"address": "127.0.0.1", "rev": 1}
+    )
+    assert opened.status_code == 200
+    yield uid
+    live.close()
+
+
+def checkins(admin):
+    return [
+        (r["action"], r["target"])
+        for r in admin.execute(
+            "select action,target::text from audit where action like 'checkin%' order by id"
+        ).fetchall()
+    ]
+
+
+def test_signing_out_ends_the_check_in_on_the_record(client, admin, checkin):
+    client.delete("/api/session")
+    assert checkins(admin) == [
+        ("checkin_started", checkin),
+        ("checkin_stopped", checkin),
+    ]
+
+
+def test_deleting_the_lesson_ends_the_check_in_on_the_record(client, admin, checkin):
+    assert client.delete("/api/lesson/" + checkin).status_code == 200
+    assert checkins(admin) == [
+        ("checkin_started", checkin),
+        ("checkin_stopped", checkin),
+    ]
+
+
+def test_a_check_in_ended_by_a_lost_session_is_recorded(client, admin, checkin):
+    admin.execute("delete from sessions")
+    deadline = time.monotonic() + 10
+    while live.current and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert live.current is None
+    stopped = admin.execute(
+        "select actor from audit where action='checkin_stopped'"
+    ).fetchall()
+    assert len(stopped) == 1 and stopped[0]["actor"]
