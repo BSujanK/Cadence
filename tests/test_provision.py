@@ -48,3 +48,17 @@ def test_second_mismatch_fails_and_leaves_nothing(stub, tmp_path):
     assert len(seen) == 2
     assert not (tmp_path / "weights" / NAME).exists()
     assert not list((tmp_path / "weights").rglob("*.part"))
+
+
+def test_model_without_a_download_is_refused_unless_its_digest_matches(stub, tmp_path):
+    name = "tagger/tagger_quantized.onnx"
+    provision.expected[name] = hashlib.sha256(GOOD).hexdigest()
+    seen = stub()
+    path = tmp_path / "weights" / name
+    path.parent.mkdir(parents=True)
+    path.write_bytes(BAD)
+    with pytest.raises(ValueError, match="no download"):
+        provision.fetch(name)
+    path.write_bytes(GOOD)
+    assert provision.fetch(name) == (name, hashlib.sha256(GOOD).hexdigest())
+    assert seen == []

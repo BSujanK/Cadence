@@ -2,12 +2,12 @@
 
 Usage, from the checkout root:
   python -m ml.tone_eval <set.json> <out.json> [<cadence-tone-train output dir>]
-Always scores the shipped model (service.text features and ml/sentiment.json's head). With a kernel output dir,
+Always scores the shipped model through the studio's loader (service.text.tone). With a kernel output dir,
 also scores its int8 ONNX candidates: finetuned/ (a 3-way classifier) and zeroshot/ (an NLI model asked one
 hypothesis per tone, the wording the kernel chose on validation, read from its report.json).
 Reported per model: 3-way macro-F1 and per-class F1 with 95% bootstrap intervals (2000 resamples of comments,
 seed 0), and what the studio would show under the shipped rule (top tone only if its probability is at least
-0.75, the comment has 3+ words and the tone is not Neutral): coverage and accuracy of the shown labels.
+text.SHOWN_AT, the comment has 3+ words and the tone is not Neutral): coverage and accuracy of the shown labels.
 Latency is the median wall time per comment, one comment per call, 3 intra-op threads as in service/.
 The test set is looked at once per decision; log each look in ml/kaggle/LEDGER.md first.
 """
@@ -24,7 +24,6 @@ from tokenizers import Tokenizer
 from service import text
 
 ORDER = ["negative", "positive", "neutral"]
-SHOWN_AT = 0.75
 
 
 def f1s(gold, pred):
@@ -48,7 +47,7 @@ def summary(comments, prob, ms):
         return [round(float(np.percentile(values, 2.5)), 4), round(float(np.percentile(values, 97.5)), 4)]
 
     words = np.array([len(text.clean(c["text"]).split()) >= 3 for c in comments])
-    shown = (prob.max(1) >= SHOWN_AT) & words & (pred != ORDER.index("neutral"))
+    shown = (prob.max(1) >= text.SHOWN_AT) & words & (pred != ORDER.index("neutral"))
     return {
         "macro_f1": round(float(point.mean()), 4),
         "macro_f1_ci95": interval(boot.mean(1)),
@@ -72,11 +71,8 @@ def timed(fn, texts):
 
 
 def shipped(t):
-    h = text.head()
-    raw = text.features([text.clean(t)]) @ np.asarray(h["weights"]).T + h["bias"]
-    p = np.exp(raw[0] - raw[0].max())
-    p /= p.sum()
-    return [p[[x.lower() for x in h["labels"]].index(k)] for k in ORDER]
+    scores = text.tone(t)
+    return [scores[k.capitalize()] for k in ORDER]
 
 
 def session(folder):

@@ -52,11 +52,11 @@ def compare(reference, statement):
     return labels[str(i)], float(prob[i])
 
 
-# A word tagger distilled from the T5 grammar model plus explain.grammar_edit (ml/kaggle/grammar).
-# It proposes at most one closed-class word swap; grammar_edit still decides whether to accept it.
-# The this/these/that/those swaps are switched off: on held-out conversational speech they made most
-# of the tagger's suggestions on correct sentences ("those dancing bears" -> "that").
-EDIT = 0.7
+# An ELECTRA word tagger trained on AMI meeting speech with injected errors (ml/kaggle/grammar/tagger.py).
+# It proposes at most one closed-class word swap; explain.grammar_edit still decides whether to accept it.
+# The this/these/that/those swaps are switched off: with an earlier tagger they made most of the suggestions
+# on correct conversational sentences ("those dancing bears" -> "that"), and EDIT was chosen with them off.
+EDIT = 0.8
 OFF = {"TO_this", "TO_these", "TO_that", "TO_those"}
 WORD = re.compile(r"[\w’'-]+")
 
