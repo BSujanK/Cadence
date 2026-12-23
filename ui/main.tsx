@@ -600,6 +600,7 @@ function App() {
                             <button
                               key={n}
                               title={n === 1 ? "Useful" : "Less useful"}
+                              aria-label={n === 1 ? "Useful" : "Less useful"}
                               disabled={busy}
                               aria-pressed={d.votes[c.id] === n}
                               onClick={() => vote(c, n)}
@@ -1404,6 +1405,7 @@ function App() {
                   )}
                   <button
                     title="Remove lesson"
+                    aria-label="Remove lesson"
                     onClick={() => {
                       select(x.id);
                       open("Remove lesson");
@@ -1745,6 +1747,7 @@ function App() {
             <button
               className="avatar"
               title={session.name ? "Account" : "Sign in"}
+              aria-label={session.name ? "Account, " + session.name : "Sign in"}
               onClick={() => {
                 want(undefined);
                 open(session.name ? "Account" : "Workspace");
@@ -1762,6 +1765,7 @@ function App() {
               aria-expanded={menu}
               className="mobile"
               title="Menu"
+              aria-label="Menu"
               onClick={() => toggle(!menu)}
             >
               {menu ? <X /> : <Menu />}

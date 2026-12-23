@@ -11,8 +11,9 @@ import {
   Captions,
   Rewind,
   FastForward,
+  ChevronDown,
 } from "lucide-react";
-import { fmt, pitchLevel, type Lesson } from "./api";
+import { fmt, pct, pitchLevel, type Lesson } from "./api";
 
 function Trace({
   d,
@@ -118,6 +119,36 @@ function Trace({
       </svg>
     );
   }, [d]);
+  const minutes = useMemo(
+    () =>
+      Array.from({ length: Math.ceil(r.duration / 60) }, (_, minute) => {
+        // Voice and hand signals are sampled five times a second.
+        const part = <T,>(a: T[]) => a.slice(minute * 300, (minute + 1) * 300);
+        const pitches = part(r.voice.track)
+          .filter((v) => v > 0)
+          .sort((a, b) => a - b);
+        const hands = part(r.gestures.visible);
+        return {
+          start: minute * 60,
+          voice:
+            pitches.length && r.voice.median
+              ? pitchLevel(
+                  pitches[Math.floor(pitches.length / 2)],
+                  r.voice.median,
+                )
+              : "No pitch reading",
+          hands: hands.length
+            ? pct(hands.filter(Boolean).length, hands.length)
+            : "Not checked",
+          words:
+            r.terms
+              .filter((t) => Math.floor(t.t / 60) === minute)
+              .map((t) => t.term)
+              .join(", ") || "None",
+        };
+      }),
+    [d],
+  );
   return (
     <div className="timeline">
       <div className="labels">
@@ -178,6 +209,7 @@ function Trace({
         <input
           type="range"
           aria-label="Seek in lesson"
+          aria-valuetext={fmt(time) + " of " + fmt(r.duration)}
           min={0}
           max={r.duration}
           step={0.1}
@@ -190,6 +222,41 @@ function Trace({
           ))}
         </div>
       </div>
+      <details className="byMinute">
+        <summary>
+          Signals by minute <ChevronDown />
+        </summary>
+        <div>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">From</th>
+                <th scope="col">Voice</th>
+                <th scope="col">Hands visible</th>
+                <th scope="col">Key words first used</th>
+              </tr>
+            </thead>
+            <tbody>
+              {minutes.map((m) => (
+                <tr key={m.start}>
+                  <th scope="row">
+                    <button
+                      className="text"
+                      aria-label={"Go to " + fmt(m.start)}
+                      onClick={() => seek(m.start)}
+                    >
+                      {fmt(m.start)}
+                    </button>
+                  </th>
+                  <td>{m.voice}</td>
+                  <td>{m.hands}</td>
+                  <td>{m.words}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
     </div>
   );
 }
@@ -255,6 +322,7 @@ export function Player({
             <input
               type="range"
               aria-label="Playback position"
+              aria-valuetext={fmt(time) + " of " + fmt(d.report.duration)}
               value={time}
               min="0"
               max={d.report.duration}
@@ -262,12 +330,17 @@ export function Player({
               onChange={(e) => seek(Number(e.target.value))}
             />
           </div>
-          <button title={running ? "Pause" : "Play"} onClick={toggle}>
+          <button
+            title={running ? "Pause" : "Play"}
+            aria-label={running ? "Pause" : "Play"}
+            onClick={toggle}
+          >
             {running ? <Pause fill="white" /> : <Play fill="white" />}
           </button>
           <button
             className="skip"
             title="Back five seconds"
+            aria-label="Back five seconds"
             onClick={() => seek(time - 5)}
           >
             <Rewind />
@@ -275,6 +348,7 @@ export function Player({
           <button
             className="skip"
             title="Forward five seconds"
+            aria-label="Forward five seconds"
             onClick={() => seek(time + 5)}
           >
             <FastForward />
@@ -285,6 +359,7 @@ export function Player({
           <i />
           <button
             title="Playback speed"
+            aria-label={"Playback speed " + speed + " times"}
             onClick={() =>
               rate(
                 (
@@ -300,6 +375,7 @@ export function Player({
           </button>
           <button
             title="Captions"
+            aria-label="Captions"
             aria-pressed={subs}
             onClick={() => caption(!subs)}
           >
@@ -307,12 +383,14 @@ export function Player({
           </button>
           <button
             title={muted ? "Unmute" : "Mute"}
+            aria-label={muted ? "Unmute" : "Mute"}
             onClick={() => mute(!muted)}
           >
             {muted ? <VolumeX /> : <Volume2 />}
           </button>
           <button
             title="Fullscreen"
+            aria-label="Fullscreen"
             onClick={() =>
               document.fullscreenElement
                 ? document.exitFullscreen()

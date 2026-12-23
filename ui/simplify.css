@@ -7,6 +7,10 @@
   background: linear-gradient(110deg, #f3f1ff, #fff3ec);
   color: #563796;
 }
+.easier :focus-visible {
+  outline: 3px solid var(--cobalt);
+  outline-offset: 3px;
+}
 .simplifyBtn:hover {
   background: #ece9fc;
 }

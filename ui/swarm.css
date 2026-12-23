@@ -2,6 +2,10 @@
   container-type: inline-size;
   gap: 14px;
 }
+.pulseWrap :focus-visible {
+  outline: 3px solid var(--cobalt);
+  outline-offset: 3px;
+}
 .pulseWrap .strip button {
   font-size: 13px;
   gap: 6px;
