@@ -37,19 +37,19 @@ const fs = require("node:fs");
     await p.setViewportSize({ width: 1330, height: 990 });
     await p.locator(".swarmGrid button").nth(1).click();
     assert.match(await p.locator(".studentDetail").innerText(), /Leo/);
-    const results = [];
     for (const m of ["New", "Experienced", "Mixed"]) {
       await p.selectOption('[aria-label="Class experience"]', m);
-      const score = await p.locator(".scoreline strong").innerText();
-      results.push(score);
+      assert.equal(await p.locator(".swarmGrid button").count(), 12);
+      assert.doesNotMatch(
+        await p.locator(".swarm").innerText(),
+        /\/5|out of 5/,
+      );
     }
-    console.log(results);
-    assert.notEqual(results[0], results[1]);
-    await p.locator(".studentDetail summary").first().click();
-    assert.equal(await p.locator(".deduct").isVisible(), false);
-    await p.locator(".studentDetail details details summary").click();
-    assert.equal(await p.locator(".deduct").isVisible(), true);
-    assert.equal(await p.locator(".deduct div").count(), 5);
+    await p.locator(".studentDetail summary").click();
+    assert.match(
+      await p.locator(".studentDetail details").innerText(),
+      /“.+”/s,
+    );
     await p.locator(".studentDetail .time").click();
     await p.waitForFunction(
       () => document.querySelector("video").currentTime > 1,
@@ -59,18 +59,19 @@ const fs = require("node:fs");
     await click("Save simulation");
     const s = fs.readFileSync(await (await dl).path(), "utf8");
     assert.match(s, /SIMULATION ONLY/);
-    assert.equal((s.match(/\/5\n/g) || []).length, 12);
+    assert.doesNotMatch(s, /\/5/);
+    assert.equal((s.match(/^(Would revisit|No vote)/gm) || []).length, 12);
     await p.locator(".swarmVotes").screenshot({ path: "work/votes.png" });
     await click("Demo replies (12)");
     assert(
       (await p.locator(".panel").innerText()).includes("12 simulated replies"),
     );
-    await click("Simulation");
+    await click("Rehearsal");
     assert.equal(await p.locator(".swarmGrid button").count(), 12);
     assert.deepEqual(errors, []);
     assert.deepEqual(writes, []);
     console.log(
-      "Simulation, layouts, rating export, playback and reply isolation passed",
+      "Rehearsal, layouts, export, playback and reply isolation passed",
     );
   } finally {
     await browser.close();

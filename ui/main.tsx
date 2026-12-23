@@ -53,6 +53,7 @@ import {
   pct,
   timeLeft,
   mediaLength,
+  pitchLevel,
   type Lesson,
   type Profile,
   type Tip,
@@ -502,7 +503,9 @@ function App() {
   function coaching() {
     const tips = rCards();
     function rCards() {
-      return d.cards.filter((c) => filter === "All" || c.kind === filter);
+      return d.cards.filter(
+        (c) => filter === "All" || (c.kinds ?? [c.kind]).includes(filter),
+      );
     }
     const first = d.cards.filter((c, i) => c.top ?? i < 5);
     const shown = filter === "All" && !allTips ? first : tips;
@@ -641,6 +644,7 @@ function App() {
   }
   function signals() {
     const a = r.voice,
+      voiced = a.track.filter((v) => v > 0),
       g = r.gestures;
     return (
       <div className="stack">
@@ -672,31 +676,28 @@ function App() {
                   How your voice changed <ChevronDown />
                 </summary>
                 <p>
-                  Pitch is how high or low your voice sounds. A wider range
-                  means more change, but a bigger number isn’t a goal. Music and
-                  other speakers can affect these numbers.
+                  Pitch is how high or low your voice sounds. We compare each
+                  moment with your usual pitch. No mix is the goal. Music and
+                  other speakers can affect this.
                 </p>
                 <div className="metrics">
-                  <Meter
-                    label="Typical pitch"
-                    value={a.median + " Hz"}
-                    sub="Middle value"
-                  />
-                  <Meter
-                    label="Usual range"
-                    value={a.low + "–" + a.high}
-                    sub="Hertz"
-                  />
-                  <Meter
-                    label="Pitch change"
-                    value={String(a.span)}
-                    sub="Semitones"
-                  />
+                  {[
+                    "Higher than usual",
+                    "Your usual pitch",
+                    "Lower than usual",
+                  ].map((level) => (
+                    <Meter
+                      key={level}
+                      label={level}
+                      value={pct(
+                        voiced.filter((v) => pitchLevel(v, a.median!) === level)
+                          .length,
+                        voiced.length,
+                      )}
+                      sub="of your speaking"
+                    />
+                  ))}
                 </div>
-                <p>
-                  We leave out the highest and lowest 10% of readings. A
-                  semitone is the distance between two neighboring piano keys.
-                </p>
               </details>
             </>
           ) : (
@@ -866,7 +867,7 @@ function App() {
         <section className="feedbackReport">
           {n ? (
             <>
-              <h3>How clear was the lesson?</h3>
+              <h3>How clear {demo ? "sample " : ""}students said it was</h3>
               <div className="ratingSummary">
                 <div className="ratingAverage">
                   <strong>

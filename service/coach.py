@@ -241,7 +241,7 @@ def plan(d, profile, replies, prefs):
     """Empirical Bayes preference adjustment bounded by +/- 0.5 for each action type."""
     cards = []
 
-    def add(kind, t, title, why, action, priority, term="", tag=""):
+    def add(kind, t, title, why, action, priority, term="", tag="", kinds=()):
         up, down = prefs.get(kind, (0, 0))
         pref = (up - down) / (up + down + 6) * 0.5
         key = f"{kind}-{t:.2f}-{term}{tag}"
@@ -249,6 +249,7 @@ def plan(d, profile, replies, prefs):
             {
                 "id": key,
                 "kind": kind,
+                "kinds": list(kinds) or [kind],
                 "t": t,
                 "title": title,
                 "why": why,
@@ -374,6 +375,7 @@ def plan(d, profile, replies, prefs):
                 " ".join(o[4] for o in found),
                 priority,
                 name,
+                kinds=[o[1] for o in found],
             )
     eligible = [
         s for s in lines if s["end"] - s["t"] > 2 and len(s["text"].split()) >= 6

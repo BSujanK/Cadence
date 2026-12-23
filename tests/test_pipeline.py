@@ -432,6 +432,13 @@ def test_observations_about_one_term_share_one_language_card():
     assert "Point to one example" in card["action"]
 
 
+def test_merged_card_carries_every_kind_it_holds():
+    got = cards(quiet_on("velocity changes quickly here"))
+    [card] = about(got, "velocity")
+    assert card["kinds"] == ["Language", "Voice", "Gesture"]
+    assert all(c["kinds"] == [c["kind"]] for c in got if c is not card)
+
+
 def test_votes_on_a_merged_card_do_not_change_its_id():
     d = coach.enrich(quiet_on("velocity is like a speedometer"), PROFILE)
     [before] = about(coach.plan(d, PROFILE, [], {}), "velocity")

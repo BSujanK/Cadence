@@ -46,6 +46,7 @@ export type Term = {
 export type Kind = "Voice" | "Gesture" | "Language" | "Practice";
 export type Tip = {
   kind: Kind;
+  kinds?: Kind[];
   t: number;
   title: string;
   action: string;

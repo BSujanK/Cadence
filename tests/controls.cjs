@@ -48,14 +48,17 @@ const base = "http://127.0.0.1:8937";
       assert.equal(await list.count(), 0);
       assert.equal(await sel.inputValue(), "New");
       if (!mobile) {
+        const still = () =>
+          p.evaluate(() => document.documentElement.dataset.still);
+        assert.equal(await still(), "true");
+        await p
+          .getByRole("button", { name: "Enable animation", exact: true })
+          .click();
+        assert.equal(await still(), "false");
         await p
           .getByRole("button", { name: "Pause animation", exact: true })
           .click();
-        assert(
-          await p.evaluate(
-            () => document.documentElement.dataset.still === "true",
-          ),
-        );
+        assert.equal(await still(), "true");
         await p
           .getByRole("button", { name: "Enable animation", exact: true })
           .click();
