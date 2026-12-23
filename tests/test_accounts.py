@@ -824,17 +824,20 @@ def test_the_accounts_downgrade_runs_on_a_database_without_account_state(scratch
     migrate(scratch)
 
 
-def test_the_member_reset_downgrade_keeps_audit_rows_it_no_longer_allows(scratch):
+def test_the_0006_downgrade_keeps_audit_rows_it_no_longer_allows(scratch):
     tenant = uuid.uuid4()
     with psycopg.connect(scratch, autocommit=True) as c:
         c.execute("insert into tenants(id,name) values(%s,'t')", (tenant,))
         c.execute(
-            "insert into audit(tenant_id, action) values(%s,'member_reset')", (tenant,)
+            "insert into audit(tenant_id, action) values(%s,'checkin_planned')",
+            (tenant,),
         )
     migrate(scratch, "0005", down=True)
     assert version(scratch) == "0005"
     with psycopg.connect(scratch, autocommit=True) as c:
-        assert c.execute("select action from audit").fetchall() == [("member_reset",)]
+        assert c.execute("select action from audit").fetchall() == [
+            ("checkin_planned",)
+        ]
         with pytest.raises(psycopg.errors.CheckViolation):
             c.execute(
                 "insert into audit(tenant_id, action) values(%s,'flag_dismissed')",
@@ -952,68 +955,16 @@ def test_shortening_retention_needs_the_admins_password(client):
     assert client.patch("/api/workspace", json=right).json()["retention_days"] == 90
 
 
-def reset(c, me, member, temporary="a new temporary 1"):
-    return c.post(
+def test_an_admin_cannot_set_a_teachers_password(client):
+    """A reset would let the admin sign in as the teacher and open their lessons."""
+    me = signup(client)
+    member = add_teacher(client)
+    r = client.post(
         "/api/members/" + member["id"] + "/password",
-        json={"password": me["password"], "temporary": temporary},
+        json={"password": me["password"], "temporary": "a new temporary 1"},
     )
-
-
-def test_admin_resets_a_teachers_password_to_a_temporary_one(client):
-    me = signup(client)
-    member = add_teacher(client)
-    teacher, _ = first_sign_in()
-    r = reset(client, me, member)
-    assert r.status_code == 200 and r.json()["pending"] is True
-    assert teacher.get("/api/session").json()["name"] is None
-    assert signin(browser(), "teach", "my own password") == 401
-    first_sign_in(temporary="a new temporary 1", password="my second password")
-    newest = client.get("/api/audit").json()["items"]
-    assert ("member_reset", "teach") in [
-        (a["action"], a["detail"].get("name")) for a in newest
-    ]
-
-
-def test_resetting_a_password_needs_the_admins_password(client):
-    signup(client)
-    member = add_teacher(client)
-    r = reset(client, {"password": "not my password"}, member)
-    assert r.status_code == 403
+    assert r.status_code in (404, 405)
     first_sign_in()
-
-
-def test_admin_cannot_reset_their_own_password_as_a_member(client):
-    me = signup(client)
-    r = reset(client, me, client.get("/api/members").json()["items"][0])
-    assert r.status_code == 409
-
-
-def test_teacher_cannot_reset_passwords(client):
-    me = signup(client)
-    admin_id = client.get("/api/members").json()["items"][0]
-    add_teacher(client)
-    teacher, _ = first_sign_in()
-    r = reset(teacher, {"password": "my own password"}, admin_id)
-    assert r.status_code == 403
-    assert signin(browser(), me["name"], me["password"]) == 200
-
-
-def test_other_workspace_cannot_reset_a_members_password(client):
-    signup(client)
-    member = add_teacher(client)
-    intruder = browser()
-    them = signup(intruder)
-    assert reset(intruder, them, member).status_code == 404
-    first_sign_in()
-
-
-def test_a_sign_in_in_flight_during_an_admin_reset_gets_no_session(client, monkeypatch):
-    me = signup(client)
-    member = add_teacher(client)
-    first_sign_in()
-    resume = paused_sign_in(monkeypatch, "teach", "my own password")
-    assert reset(client, me, member).status_code == 200
-    assert resume() == (401, None)
 
 
 def audited(admin, action):

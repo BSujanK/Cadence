@@ -107,7 +107,7 @@ export function Login({
         {mode === "create"
           ? "Your lessons stay on this computer. When you create the workspace we give you a recovery code. Keep it safe: it’s how you reset a forgotten password."
           : mode === "reset"
-            ? "Enter the recovery code we gave you and choose a new password. Without the code we can’t reset it, but a teacher can ask their workspace admin for a new account."
+            ? "Enter the recovery code we gave you and choose a new password. Without the code we can’t reset it. A teacher who lost both can ask their workspace admin to remove them and add them again, which deletes their lessons."
             : "Your lessons stay on this computer."}
       </p>
       <label>
