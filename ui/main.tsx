@@ -110,6 +110,8 @@ type Dialog =
   | "Account"
   | "Class check-in"
   | "Export lesson";
+const disconnected =
+  "We can’t reach Cadence right now. We’ll keep trying. Check that it’s still running on this computer.";
 function Strand() {
   return (
     <svg className="strand" viewBox="0 0 300 190" fill="none" aria-hidden>
@@ -327,20 +329,25 @@ function App() {
         !entries.some((x) => ["queued", "running"].includes(x.state)))
     )
       return;
-    let ignore = false;
-    const timer = setTimeout(async () => {
+    let ignore = false,
+      failingSince = 0,
+      retryIn = 2000;
+    const poll = async () => {
       try {
         const rows = await list();
+        error((shown) => (shown === disconnected ? "" : shown));
         if (ignore) return;
         const row = rows?.find((x) => x.id === pending);
         if (row?.state === "ready") await view(row.id);
       } catch (e) {
-        if (!ignore && !(e instanceof SessionEnded)) {
-          error("Connection interrupted. Reload to resume.");
-          wait("");
-        }
+        if (ignore || e instanceof SessionEnded) return;
+        failingSince ||= Date.now();
+        if (Date.now() - failingSince >= 30000) error(disconnected);
+        timer = window.setTimeout(poll, retryIn);
+        retryIn = Math.min(retryIn * 2, 16000);
       }
-    }, 1800);
+    };
+    let timer = window.setTimeout(poll, 1800);
     return () => {
       ignore = true;
       clearTimeout(timer);
