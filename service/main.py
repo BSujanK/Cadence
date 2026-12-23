@@ -270,8 +270,11 @@ class NewMember(BaseModel):
     password: str = Field(min_length=12, max_length=128)
 
 
-class Retention(Base):
+class Retention(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     retention_days: int = Field(ge=30, le=730, strict=True)
+    # Needed only to shorten it, since that deletes lessons.
+    password: str | None = Field(None, min_length=1, max_length=128)
 
 
 class Confirm(BaseModel):
@@ -704,11 +707,15 @@ def workspace(person=_AUTH):
 
 @app.patch("/api/workspace")
 def set_retention(body: Retention, person=_ADMIN):
+    if body.password is not None:
+        check_password(person, body.password, "Check your password.")
     with db(True, person["tenant"]) as c:
         old = c.execute(
             "select retention_days from tenants where id=%s for update",
             (person["tenant"],),
         ).fetchone()["retention_days"]
+        if body.retention_days < old and body.password is None:
+            fail(403, "Enter your password to keep lessons for less time.")
         c.execute(
             "update tenants set retention_days=%s where id=%s",
             (body.retention_days, person["tenant"]),
@@ -750,11 +757,12 @@ def add_member(body: NewMember, person=_ADMIN):
 
 
 @app.delete("/api/members/{uid}")
-def drop_member(uid: str, person=_ADMIN):
+def drop_member(uid: str, body: Confirm, person=_ADMIN):
     if not data.is_id(uid):
         fail(404, "Member unavailable.")
     if uid == str(person["id"]):
         fail(409, "To remove your own account, use Delete account.")
+    check_password(person, body.password, "Check your password.")
     with db(True, person["tenant"]) as c:
         record(c, person, "member_removed", uid, name=remove_member(c, uid))
     return {"queued": True}

@@ -45,6 +45,14 @@
 .members small {
   color: var(--sub);
 }
+.memberAction {
+  flex-basis: 100%;
+  display: grid;
+  gap: 10px;
+}
+.memberAction p {
+  margin: 0;
+}
 .addMember {
   padding-top: 6px;
 }

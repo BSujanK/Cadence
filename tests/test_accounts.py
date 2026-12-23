@@ -161,6 +161,12 @@ def add_teacher(c, name="teach", password="temporary pass 1"):
     return r.json()
 
 
+def expel(c, me, member):
+    return c.request(
+        "DELETE", "/api/members/" + member["id"], json={"password": me["password"]}
+    )
+
+
 def first_sign_in(
     name="teach", temporary="temporary pass 1", password="my own password"
 ):
@@ -245,7 +251,7 @@ def test_teacher_cannot_call_admin_endpoints(client):
     calls = [
         ("GET", "/api/members", {}),
         ("POST", "/api/members", {"json": {"name": "sneak", "password": "x" * 12}}),
-        ("DELETE", "/api/members/" + member["id"], {}),
+        ("DELETE", "/api/members/" + member["id"], {"json": {"password": "x" * 12}}),
     ]
     for method, url, extra in calls:
         r = teacher.request(method, url, **extra)
@@ -267,12 +273,12 @@ def test_admin_cannot_open_a_teachers_lessons(client):
 
 
 def test_removing_a_member_signs_them_out_and_deletes_their_data(client, admin):
-    signup(client)
+    me = signup(client)
     member = add_teacher(client)
     teacher, _ = first_sign_in()
     owner = account("teach")
     uid = insert(teacher, owner)
-    assert client.delete("/api/members/" + member["id"]).json() == {"queued": True}
+    assert expel(client, me, member).json() == {"queued": True}
     assert teacher.get("/api/session").json()["name"] is None
     assert signin(browser(), "teach", "my own password") == 401
     assert "teach" not in [
@@ -287,11 +293,11 @@ def test_removing_a_member_signs_them_out_and_deletes_their_data(client, admin):
 
 
 def test_sweeper_deletes_a_lesson_written_after_its_owner_was_removed(client, admin):
-    signup(client)
+    me = signup(client)
     member = add_teacher(client)
     teacher, _ = first_sign_in()
     owner = account("teach")
-    client.delete("/api/members/" + member["id"])
+    assert expel(client, me, member).status_code == 200
     late = insert(teacher, owner)
     admin.execute(
         "insert into jobs(tenant_id,lesson_id,kind) values(%s,%s,'analyze')",
@@ -305,9 +311,8 @@ def test_sweeper_deletes_a_lesson_written_after_its_owner_was_removed(client, ad
 
 
 def test_admin_cannot_remove_themselves_as_a_member(client):
-    signup(client)
-    me = client.get("/api/members").json()["items"][0]
-    r = client.delete("/api/members/" + me["id"])
+    me = signup(client)
+    r = expel(client, me, client.get("/api/members").json()["items"][0])
     assert r.status_code == 409
 
 
@@ -315,11 +320,11 @@ def test_other_workspace_cannot_list_or_remove_members(client, admin):
     signup(client)
     member = add_teacher(client)
     intruder = browser()
-    signup(intruder)
+    them = signup(intruder)
     assert [m["role"] for m in intruder.get("/api/members").json()["items"]] == [
         "admin"
     ]
-    r = intruder.delete("/api/members/" + member["id"])
+    r = expel(intruder, them, member)
     assert r.status_code == 404
     assert admin.execute(
         "select state from users where id=%s", (member["id"],)
@@ -443,14 +448,16 @@ def test_sweeper_deletes_lessons_older_than_the_workspace_retention(client, admi
 
 
 def test_admin_sets_retention_within_bounds(client):
-    signup(client)
+    me = signup(client)
     assert client.get("/api/workspace").json()["retention_days"] == 365
     for days in (29, 731, "90"):
         r = client.patch("/api/workspace", json={"retention_days": days})
         assert r.status_code == 422, days
     assert r.json()["detail"] == "Choose between 30 and 730 days."
     for days in (30, 730):
-        r = client.patch("/api/workspace", json={"retention_days": days})
+        r = client.patch(
+            "/api/workspace", json={"retention_days": days, "password": me["password"]}
+        )
         assert r.json()["retention_days"] == days
 
 
@@ -468,8 +475,9 @@ def test_other_workspace_cannot_read_or_change_settings(client, clean):
     signup(client, "school-a")
     a = account("school-a")
     other = browser()
-    signup(other, "school-b")
-    assert other.patch("/api/workspace", json={"retention_days": 30}).status_code == 200
+    b = signup(other, "school-b")
+    shorter = {"retention_days": 30, "password": b["password"]}
+    assert other.patch("/api/workspace", json=shorter).status_code == 200
     assert other.get("/api/workspace").json()["name"] == "school-b"
     assert client.get("/api/workspace").json()["retention_days"] == 365
     with raw(clean, account("school-b")["tenant"]) as c:
@@ -500,7 +508,10 @@ def test_account_events_are_audited_newest_first(client):
     )
     client.delete("/api/session")
     recover(client, "ada", code, "ada third password")
-    client.patch("/api/workspace", json={"retention_days": 90})
+    client.patch(
+        "/api/workspace",
+        json={"retention_days": 90, "password": "ada third password"},
+    )
     items = client.get("/api/audit").json()["items"]
     assert [(a["action"], a["actor"]) for a in items] == [
         ("retention_changed", "ada"),
@@ -515,12 +526,12 @@ def test_account_events_are_audited_newest_first(client):
 
 
 def test_member_events_are_audited_and_keep_the_actor_after_deletion(client):
-    signup(client, "boss")
+    me = signup(client, "boss")
     member = add_teacher(client)
     teacher, _ = first_sign_in()
     teacher.request("DELETE", "/api/account", json={"password": "my own password"})
     second = add_teacher(client, "teach2")
-    client.delete("/api/members/" + second["id"])
+    expel(client, me, second)
     sweep_all()
     items = client.get("/api/audit").json()["items"]
     rows = [(a["action"], a["actor"], a["target"], a["detail"]) for a in items]
@@ -874,3 +885,26 @@ def test_a_check_in_ended_by_a_lost_session_is_recorded(client, admin, checkin):
         "select actor from audit where action='checkin_stopped'"
     ).fetchall()
     assert len(stopped) == 1 and stopped[0]["actor"]
+
+
+def test_removing_a_member_needs_the_admins_password(client, admin):
+    signup(client)
+    member = add_teacher(client)
+    r = expel(client, {"password": "not my password"}, member)
+    assert (r.status_code, r.json()["detail"]) == (403, "Check your password.")
+    assert client.delete("/api/members/" + member["id"]).status_code == 422
+    state = admin.execute("select state from users where id=%s", (member["id"],))
+    assert state.fetchone() == {"state": "active"}
+
+
+def test_shortening_retention_needs_the_admins_password(client):
+    me = signup(client)
+    r = client.patch("/api/workspace", json={"retention_days": 90})
+    assert r.status_code == 403
+    wrong = {"retention_days": 90, "password": "not my password"}
+    assert client.patch("/api/workspace", json=wrong).status_code == 403
+    assert client.get("/api/workspace").json()["retention_days"] == 365
+    longer = client.patch("/api/workspace", json={"retention_days": 400})
+    assert longer.json()["retention_days"] == 400
+    right = {"retention_days": 90, "password": me["password"]}
+    assert client.patch("/api/workspace", json=right).json()["retention_days"] == 90

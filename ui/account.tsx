@@ -196,26 +196,56 @@ export function Members({ me, run }: { me: string; run: Run }) {
                     : "Teacher"}
               </small>
             </span>
-            {m.name !== me &&
-              (doomed === m.id ? (
-                <button
-                  className="danger lineBtn"
-                  onClick={() =>
-                    run(async () => {
-                      await api("members/" + m.id, "DELETE");
-                      ask("");
-                      await load();
-                    })
-                  }
-                >
-                  Delete {m.name} and their lessons
-                </button>
-              ) : (
-                <button className="lineBtn" onClick={() => ask(m.id)}>
-                  <UserMinus />
-                  Remove
-                </button>
-              ))}
+            {m.name !== me && doomed !== m.id && (
+              <button className="lineBtn" onClick={() => ask(m.id)}>
+                <UserMinus />
+                Remove
+              </button>
+            )}
+            {doomed === m.id && (
+              <form
+                className="memberAction"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const password = String(
+                    new FormData(e.currentTarget).get("password"),
+                  );
+                  run(async () => {
+                    await api("members/" + m.id, "DELETE", { password });
+                    ask("");
+                    await load();
+                  });
+                }}
+              >
+                <p>
+                  We delete {m.name}’s account and every lesson they added, and
+                  sign them out now. You can’t undo this.
+                </p>
+                <label>
+                  Your password
+                  <input
+                    type="password"
+                    name="password"
+                    autoComplete="current-password"
+                    maxLength={128}
+                    required
+                  />
+                </label>
+                <div className="wrap">
+                  <button className="danger lineBtn">
+                    <Trash2 />
+                    Delete {m.name} and their lessons
+                  </button>
+                  <button
+                    type="button"
+                    className="text"
+                    onClick={() => ask("")}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
           </li>
         ))}
       </ul>
@@ -339,23 +369,28 @@ export function WorkspaceSettings({
   run: Run;
   saved: (days: number) => void;
 }) {
-  const [w, set] = useState<Workspace>();
+  const [w, set] = useState<Workspace>(),
+    [days, choose] = useState(0);
   useEffect(() => {
     run(async () => set(await api<Workspace>("workspace")));
   }, []);
   if (!w) return null;
+  const shorter = days > 0 && days < w.retention_days;
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        const days = Number(new FormData(e.currentTarget).get("days"));
+        const f = new FormData(e.currentTarget);
+        const chosen = Number(f.get("days"));
         run(async () => {
           set(
             await api<Workspace>("workspace", "PATCH", {
-              retention_days: days,
+              retention_days: chosen,
+              ...(shorter && { password: String(f.get("password")) }),
             }),
           );
-          saved(days);
+          choose(0);
+          saved(chosen);
         });
       }}
     >
@@ -371,6 +406,7 @@ export function WorkspaceSettings({
             max={730}
             step={1}
             defaultValue={w.retention_days}
+            onChange={(e) => choose(Number(e.target.value))}
             required
           />
           days
@@ -382,6 +418,21 @@ export function WorkspaceSettings({
           away.
         </small>
       </label>
+      {shorter && (
+        <label>
+          Your password
+          <input
+            type="password"
+            name="password"
+            autoComplete="current-password"
+            maxLength={128}
+            required
+          />
+          <small>
+            A shorter period deletes lessons, so we ask for your password.
+          </small>
+        </label>
+      )}
       <p>
         We delete the original upload {w.raw_retention_hours} hours after the
         analysis finishes. The playback copy stays until the lesson is deleted.
