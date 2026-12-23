@@ -81,7 +81,9 @@ class Local:
             raise Rejected()
         files = [folder / str(n) for n, _ in parts]
         for f, (_, etag) in zip(files, parts, strict=True):
-            if not f.is_file() or hashlib.md5(f.read_bytes()).hexdigest() != etag.strip('"'):
+            if not f.is_file():
+                raise Rejected()
+            if hashlib.md5(f.read_bytes()).hexdigest() != etag.strip('"'):
                 raise Rejected()
         target = self.path(key)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -139,9 +141,7 @@ class S3:
 
     def size(self, key):
         try:
-            return self.client.head_object(Bucket=self.bucket, Key=key)[
-                "ContentLength"
-            ]
+            return self.client.head_object(Bucket=self.bucket, Key=key)["ContentLength"]
         except ClientError as e:
             if e.response["Error"]["Code"] in ("404", "NoSuchKey"):
                 return None

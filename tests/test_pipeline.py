@@ -1,16 +1,17 @@
 import io
-import json
-import sqlite3
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from psycopg import OperationalError
+from psycopg.types.json import Jsonb
 
-from service import coach, data, signals
+from service import coach, data, queue, signals
 
 PROFILE = {
     "subject": "Physics",
@@ -76,30 +77,61 @@ def cards(d, replies=()):
     return coach.plan(d, PROFILE, list(replies), {})
 
 
+TENANT, OWNER = uuid.uuid4(), uuid.uuid4()
+
+
 @pytest.fixture
-def home(tmp_path, monkeypatch):
+def home(clean, tmp_path, monkeypatch):
     monkeypatch.setattr(data, "HOME", tmp_path)
     data.init()
-    with data.db(True) as c:
-        c.execute("insert into teachers values('t','n','h')")
+    with data.db(True, TENANT) as c:
+        c.execute("insert into tenants(id,name) values(%s,'n')", (TENANT,))
+        c.execute(
+            "insert into users(id,tenant_id,issuer,subject,name,secret,role) values(%s,%s,'local','n','n','h','admin')",
+            (OWNER, TENANT),
+        )
     return tmp_path
 
 
 def lesson(state, attempt=1):
-    uid = f"{len(list(data.HOME.iterdir())):032x}"
-    (data.HOME / uid).mkdir()
-    (data.HOME / uid / ".cadence").touch()
-    with data.db(True) as c:
+    """A lesson with its upload stored; a running one is claimed and at the given attempt."""
+    uid = uuid.uuid4()
+    raw = f"{TENANT}/{uid}/upload"
+    data.store.put(raw, io.BytesIO(b"recording"))
+    with data.db(True, TENANT) as c:
         c.execute(
-            "insert into lessons(id,owner,request,created,state,stage,profile,attempt) values(?,?,?,?,?,'x',?,?)",
-            (uid, "t", uid, data.now(), state, json.dumps({"region": "full"}), attempt),
+            "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile,media) values(%s,%s,%s,%s,%s,'x',%s,%s)",
+            (
+                uid,
+                TENANT,
+                OWNER,
+                str(uid),
+                "queued" if state == "running" else state,
+                Jsonb({"region": "full"}),
+                Jsonb({"upload": raw}),
+            ),
         )
+        if state == "running":
+            c.execute(
+                "insert into jobs(tenant_id,lesson_id,kind,attempt) values(%s,%s,'analyze',%s)",
+                (TENANT, uid, attempt - 1),
+            )
+    if state == "running":
+        with data.db(True) as c:
+            assert queue.claim(c, "test")["lesson_id"] == uid
     return uid
 
 
 def row(uid):
-    with data.db() as c:
-        return c.execute("select * from lessons where id=?", (uid,)).fetchone()
+    with data.db(tenant=TENANT) as c:
+        return c.execute("select * from lessons where id=%s", (uid,)).fetchone()
+
+
+def job(uid):
+    with data.db(tenant=TENANT) as c:
+        return c.execute(
+            "select * from jobs where lesson_id=%s order by id desc limit 1", (uid,)
+        ).fetchone()
 
 
 class Child:
@@ -261,27 +293,28 @@ def test_shutdown_returns_running_lesson_to_queue_without_an_attempt(home, monke
     child = stub_child(monkeypatch)
     stop = threading.Event()
     stop.set()
-    data.process(row(uid), stop)
+    data.process(job(uid), stop)
     r = row(uid)
     assert (r["state"], r["attempt"], r["stage"]) == ("queued", 1, "Queued")
+    assert (job(uid)["state"], job(uid)["attempt"]) == ("queued", 1)
     assert child.killed
 
 
 def test_deleted_lesson_is_cleaned_during_another_analysis(home, monkeypatch):
     running = lesson("running")
     deleted = lesson("deleting")
-    (home / deleted / "input").write_bytes(b"recording")
+    raw = f"{TENANT}/{deleted}/upload"
     stub_child(monkeypatch)
     monkeypatch.setattr(data, "SWEEP", 0.3, raising=False)
     stop = threading.Event()
-    worker = threading.Thread(target=data.process, args=(row(running), stop))
+    worker = threading.Thread(target=data.process, args=(job(running), stop))
     worker.start()
     try:
         for _ in range(50):
-            if not (home / deleted).exists():
+            if row(deleted) is None:
                 break
             time.sleep(0.1)
-        assert not (home / deleted).exists()
+        assert data.store.size(raw) is None
         assert row(deleted) is None
     finally:
         stop.set()
@@ -300,16 +333,17 @@ def test_failure_update_survives_a_busy_database(home, monkeypatch):
     busy = [2]
 
     @contextmanager
-    def flaky(write=False):
+    def flaky(write=False, tenant=None):
         if write and busy[0]:
             busy[0] -= 1
-            raise sqlite3.OperationalError("database is locked")
-        with real(write) as c:
+            raise OperationalError("the server closed the connection")
+        with real(write, tenant) as c:
             yield c
 
     monkeypatch.setattr(data, "db", flaky)
-    data.process(row(uid), threading.Event())
+    data.process(job(uid), threading.Event())
     assert row(uid)["state"] == "failed"
+    assert job(uid)["state"] == "failed"
 
 
 def test_slow_pace_card_needs_a_clearly_fast_passage():
@@ -399,10 +433,10 @@ def busy_db(monkeypatch, writes=True):
     real = data.db
 
     @contextmanager
-    def busy(write=False):
+    def busy(write=False, tenant=None):
         if write and writes:
-            raise sqlite3.OperationalError("database is locked")
-        with real(write) as c:
+            raise OperationalError("the server closed the connection")
+        with real(write, tenant) as c:
             yield c
 
     monkeypatch.setattr(data, "db", busy)
@@ -415,13 +449,13 @@ def test_busy_database_during_a_sweep_does_not_fail_the_running_job(home, monkey
     monkeypatch.setattr(data, "SWEEP", 0.1)
     calls = []
 
-    def locked(uid):
-        calls.append(uid)
-        raise sqlite3.OperationalError("database is locked")
+    def locked(target):
+        calls.append(target)
+        raise OperationalError("the server closed the connection")
 
     monkeypatch.setattr(data, "cleanup", locked)
     stop = threading.Event()
-    worker = threading.Thread(target=data.process, args=(row(running), stop))
+    worker = threading.Thread(target=data.process, args=(job(running), stop))
     worker.start()
     try:
         for _ in range(50):
@@ -445,7 +479,7 @@ def test_busy_database_at_shutdown_leaves_the_job_unfailed_and_kills_the_child(
     busy_db(monkeypatch)
     stop = threading.Event()
     stop.set()
-    data.process(row(uid), stop)
+    data.process(job(uid), stop)
     assert row(uid)["state"] == "running"
     assert child.killed and not sleeps
 

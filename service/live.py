@@ -3,7 +3,6 @@
 import asyncio
 import hmac
 import ipaddress
-import json
 import os
 import secrets
 import socket
@@ -17,10 +16,11 @@ from dataclasses import dataclass, field
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
+from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
-from .data import db, now
+from .data import db, is_id, now
 from .text import ROOT, sentiment
 
 lock = threading.RLock()
@@ -97,8 +97,9 @@ def addresses():
 @dataclass
 class Room:
     uid: str
-    owner: str
-    login: str
+    owner: object
+    tenant: object
+    login: bytes
     host: str
     info: dict
     expires: int
@@ -131,9 +132,9 @@ def valid(room, c):
         room is current
         and room.expires > now()
         and c.execute(
-            """select 1 from lessons l join sessions s on s.owner=l.owner
-        where l.id=? and l.owner=? and l.state='ready' and s.digest=? and s.expires>?""",
-            (room.uid, room.owner, room.login, now()),
+            """select 1 from lessons l join sessions s on s.user_id=l.owner_id
+        where l.id=%s and l.owner_id=%s and l.state='ready' and s.digest=%s and s.expires>now()""",
+            (room.uid, room.owner, room.login),
         ).fetchone()
     )
 
@@ -145,16 +146,21 @@ def check(room, c):
 
 
 def status(owner):
-    with lock, db() as c:
+    with lock:
         room = current
-        if room and not valid(room, c):
-            stop(room)
-            room = None
+        if room:
+            with db(tenant=room.tenant) as c:
+                if not valid(room, c):
+                    stop(room)
+                    room = None
         if not room:
             return {"active": False}
-        if room.owner != owner:
+        if room.owner != owner["id"]:
             return {"active": False, "busy": True}
-        rev = c.execute("select rev from lessons where id=?", (room.uid,)).fetchone()[0]
+        with db(tenant=room.tenant) as c:
+            rev = c.execute(
+                "select rev from lessons where id=%s", (room.uid,)
+            ).fetchone()["rev"]
         return {
             "active": True,
             "uid": room.uid,
@@ -207,7 +213,7 @@ def student_app(room, schema):
 
     @app.get("/question")
     def get_form():
-        with lock, db() as c:
+        with lock, db(tenant=room.tenant) as c:
             check(room, c)
             return room.info
 
@@ -249,8 +255,8 @@ def student_app(room, schema):
 
 def save(room, reply, ip):
     rid = "live-" + reply.id
-    sql = "select 1 from replies where lesson=? and id=?"
-    with lock, db() as c:
+    sql = "select 1 from replies where lesson_id=%s and id=%s"
+    with lock, db(tenant=room.tenant) as c:
         check(room, c)
         if c.execute(sql, (room.uid, rid)).fetchone():
             return {"ok": True}
@@ -273,16 +279,17 @@ def save(room, reply, ip):
             tone = "Uncertain"
     record = {**reply.model_dump(), "id": rid, "tone": tone}
     with lock:
-        with db(True) as c:
+        with db(True, room.tenant) as c:
             check(room, c)
             if c.execute(sql, (room.uid, rid)).fetchone():
                 return {"ok": True}
             if room.sent >= LIMIT:
                 raise HTTPException(409, "This check-in is full.")
             c.execute(
-                "insert into replies values(?,?,?)", (room.uid, rid, json.dumps(record))
+                "insert into replies(lesson_id,tenant_id,id,body) values(%s,%s,%s,%s)",
+                (room.uid, room.tenant, rid, Jsonb(record)),
             )
-            c.execute("update lessons set rev=rev+1 where id=?", (room.uid,))
+            c.execute("update lessons set rev=rev+1 where id=%s", (room.uid,))
         room.sent += 1
     return {"ok": True}
 
@@ -315,7 +322,7 @@ class StudentProtocol(H11Protocol):
 class StudentServer(uvicorn.Server):
     async def on_tick(self, counter):
         if counter % 20 == 0:
-            with lock, db() as c:
+            with lock, db(tenant=self.room.tenant) as c:
                 if not valid(self.room, c):
                     stop(self.room)
                     return True
@@ -337,25 +344,27 @@ def start(owner, login, uid, ip, rev, schema):
         raise HTTPException(422, "Choose a local network address.")
     with lock:
         if current:
-            if current.uid == uid and current.owner == owner:
+            if current.uid == uid and current.owner == owner["id"]:
                 return status(owner)
             raise HTTPException(409, "Close the other check-in on this computer first.")
-        with db() as c:
+        if not is_id(uid):
+            raise HTTPException(404, "Lesson unavailable.")
+        with db(tenant=owner["tenant"]) as c:
             row = c.execute(
-                """select l.*,s.expires from lessons l join sessions s on l.owner=s.owner
-            where l.id=? and l.owner=? and l.state='ready' and s.digest=? and s.expires>?""",
-                (uid, owner, login, now()),
+                """select l.*,extract(epoch from s.expires)::bigint expires from lessons l join sessions s on l.owner_id=s.user_id
+            where l.id=%s and l.owner_id=%s and l.state='ready' and s.digest=%s and s.expires>now()""",
+                (uid, owner["id"], login),
             ).fetchone()
             if not row:
                 raise HTTPException(404, "Lesson unavailable.")
             if row["rev"] != rev:
                 raise HTTPException(409, "Reopen the updated lesson first.")
-            p = json.loads(row["profile"])
+            p = row["profile"]
             info = {k: p[k] for k in ("title", "question", "choices")}
-            info["terms"] = [t["term"] for t in json.loads(row["report"])["terms"]]
+            info["terms"] = [t["term"] for t in row["report"]["terms"]]
             sent = c.execute(
-                "select count(*) from replies where lesson=?", (uid,)
-            ).fetchone()[0]
+                "select count(*) n from replies where lesson_id=%s", (uid,)
+            ).fetchone()["n"]
         sock = socket.socket()
         try:
             if sys.platform == "win32":
@@ -383,7 +392,8 @@ def start(owner, login, uid, ip, rev, schema):
         server = StudentServer(cfg)
         room = Room(
             uid,
-            owner,
+            owner["id"],
+            owner["tenant"],
             login,
             host,
             info,
