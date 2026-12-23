@@ -30,6 +30,8 @@ type Suggestion = {
   reference: string | null;
   corrected: string | null;
   conflict?: number | null;
+  flag?: string;
+  dismissed?: boolean;
   reasons: Partial<Record<Category, string>>;
 };
 type Evidence = {
@@ -72,6 +74,12 @@ function detail(e: Evidence) {
   ]
     .filter(Boolean)
     .join(" ");
+}
+// What is left of a suggestion once the teacher has ruled out its conflict.
+function settled(x: Suggestion): Suggestion {
+  if (!x.dismissed) return x;
+  const { Accuracy, ...reasons } = x.reasons;
+  return { ...x, reasons, conflict: null, reference: null };
 }
 function reference(x: Suggestion) {
   if (!x.reasons.Accuracy) return x.source ?? "";
@@ -159,6 +167,24 @@ export function Simplify({
       stop = true;
     };
   }, [lesson.id, lesson.rev, tryAgain]);
+  const [refused, refuse] = useState(false);
+  async function mark(flag: string, dismissed: boolean) {
+    refuse(false);
+    try {
+      await api(
+        "lesson/" + lesson.id + "/dismissed/" + flag,
+        dismissed ? "PUT" : "DELETE",
+      );
+      set((prev) => ({
+        ...prev,
+        items: prev.items.map((x) =>
+          x.flag === flag ? { ...x, dismissed } : x,
+        ),
+      }));
+    } catch {
+      refuse(true);
+    }
+  }
   const shown = data.items.filter((x) => tab === "All" || x.reasons[tab]);
   const sorted = [...data.evidence].sort(
     (a, b) => Number(b.linked) - Number(a.linked) || b.requests - a.requests,
@@ -169,18 +195,21 @@ export function Simplify({
       [
         lesson.profile.title,
         "Ideas for your next lesson · Suggestions can contain mistakes.",
-        ...data.items.map((x) =>
-          [
-            fmt(x.t) + " · From the transcript",
-            x.text,
-            ...Object.values(x.reasons),
-            x.corrected ? "Possible grammar correction · " + x.corrected : "",
-            x.reference ? reference(x) + ": " + x.reference : "",
-            ...(x.draft === x.text ? [] : ["Try saying", x.draft]),
-          ]
-            .filter(Boolean)
-            .join("\n"),
-        ),
+        ...data.items
+          .map(settled)
+          .filter((x) => Object.keys(x.reasons).length)
+          .map((x) =>
+            [
+              fmt(x.t) + " · From the transcript",
+              x.text,
+              ...Object.values(x.reasons),
+              x.corrected ? "Possible grammar correction · " + x.corrected : "",
+              x.reference ? reference(x) + ": " + x.reference : "",
+              ...(x.draft === x.text ? [] : ["Try saying", x.draft]),
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          ),
         demo
           ? "Practice replies only · No students took part"
           : "Student replies",
@@ -296,75 +325,110 @@ export function Simplify({
           </>
         ) : (
           <>
-            {shown.map((x) => (
-              <article className="rewrite" key={x.index}>
-                <div className="between">
-                  <div className="rewriteTags">
-                    {Object.keys(x.reasons).map((k) => (
-                      <b key={k}>{k}</b>
-                    ))}
-                  </div>
-                  <button className="time" onClick={() => jump(x.t)}>
-                    <Play fill="currentColor" />
-                    {fmt(x.t)}
+            {refused && (
+              <p role="alert">We couldn’t save that. Please try again.</p>
+            )}
+            {shown.map((found) => {
+              const x = settled(found);
+              const undo = found.dismissed && (
+                <p className="ruledOut" role="status">
+                  Marked as not a conflict.{" "}
+                  <button
+                    type="button"
+                    className="text"
+                    onClick={() => mark(found.flag!, false)}
+                  >
+                    Undo
                   </button>
-                </div>
-                <small>From the transcript</small>
-                <p className="was">{x.text}</p>
-                {Object.entries(x.reasons).map(([k, why]) => (
-                  <p className="rationale" key={k}>
-                    {why}
-                  </p>
-                ))}
-                {!!x.conflict && (
-                  <>
-                    <button
-                      type="button"
-                      className="strength"
-                      popoverTarget={"conflict-" + x.index}
-                    >
-                      {x.conflict >= 0.96 ? "Strong" : "Possible"} conflict
-                      <Info />
-                    </button>
-                    <div
-                      id={"conflict-" + x.index}
-                      className="strengthTip"
-                      popover="auto"
-                    >
-                      We flag a statement only when our model scores the
-                      conflict at 92 out of 100 or higher. 96 or higher shows as
-                      strong, and 92 to 95 as possible. The score can be wrong,
-                      so compare both statements yourself.
+                </p>
+              );
+              if (!Object.keys(x.reasons).length)
+                return (
+                  <article className="rewrite" key={x.index}>
+                    <p className="was">{x.text}</p>
+                    {undo}
+                  </article>
+                );
+              return (
+                <article className="rewrite" key={x.index}>
+                  <div className="between">
+                    <div className="rewriteTags">
+                      {Object.keys(x.reasons).map((k) => (
+                        <b key={k}>{k}</b>
+                      ))}
                     </div>
-                  </>
-                )}
-                {x.corrected && x.draft !== x.corrected && (
-                  <p>
-                    <b>Possible correction</b>
-                    <br />
-                    {x.corrected}
-                  </p>
-                )}
-                {x.reference && x.reference !== x.draft && (
-                  <div className="sourceNote">
-                    <b>
-                      <BookOpen />
-                      {reference(x)}
-                    </b>
-                    {x.reference}
+                    <button className="time" onClick={() => jump(x.t)}>
+                      <Play fill="currentColor" />
+                      {fmt(x.t)}
+                    </button>
                   </div>
-                )}
-                {!(
-                  x.draft === x.text &&
-                  Object.keys(x.reasons).join() === "Accuracy"
-                ) && (
-                  <div className="draft">
-                    <b>Try saying</b>
-                    <p>{x.draft}</p>
-                  </div>
-                )}
-              </article>
-            ))}
+                  <small>From the transcript</small>
+                  <p className="was">{x.text}</p>
+                  {Object.entries(x.reasons).map(([k, why]) => (
+                    <p className="rationale" key={k}>
+                      {why}
+                    </p>
+                  ))}
+                  {!!x.conflict && (
+                    <>
+                      <button
+                        type="button"
+                        className="strength"
+                        popoverTarget={"conflict-" + x.index}
+                      >
+                        {x.conflict >= 0.96 ? "Strong" : "Possible"} conflict
+                        <Info />
+                      </button>
+                      <div
+                        id={"conflict-" + x.index}
+                        className="strengthTip"
+                        popover="auto"
+                      >
+                        We flag a statement only when our model scores the
+                        conflict at 92 out of 100 or higher. 96 or higher shows
+                        as strong, and 92 to 95 as possible. The score can be
+                        wrong, so compare both statements yourself.
+                      </div>
+                      {x.flag && (
+                        <button
+                          type="button"
+                          className="notConflict"
+                          onClick={() => mark(x.flag!, true)}
+                        >
+                          Not a conflict
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {undo}
+                  {x.corrected && x.draft !== x.corrected && (
+                    <p>
+                      <b>Possible correction</b>
+                      <br />
+                      {x.corrected}
+                    </p>
+                  )}
+                  {x.reference && x.reference !== x.draft && (
+                    <div className="sourceNote">
+                      <b>
+                        <BookOpen />
+                        {reference(x)}
+                      </b>
+                      {x.reference}
+                    </div>
+                  )}
+                  {!(
+                    x.draft === x.text &&
+                    Object.keys(x.reasons).join() === "Accuracy"
+                  ) && (
+                    <div className="draft">
+                      <b>Try saying</b>
+                      <p>{x.draft}</p>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
             {!loading && !error && !shown.length && (
               <p className="emptyTips">
                 {tab === "Accuracy"

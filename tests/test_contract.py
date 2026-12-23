@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from service import data, live
+from service import data, live, main
 from service.text import ROOT
 from tests.test_studio import client as client  # noqa: PLC0414 - expose the shared pytest fixture
 from tests.test_studio import insert, register
@@ -116,3 +116,34 @@ def test_upload_video_and_live_routes_keep_their_shapes(client, ready, monkeypat
     assert client.request("DELETE", f"/api/lesson/{uid}/live").json() == {
         "active": False
     }
+
+
+def test_check_in_first_routes_keep_their_shapes(client):
+    register(client)
+    profile = main.demo()["profile"]
+    r = client.post(
+        "/api/checkins", json=profile, headers={"Idempotency-Key": "planned-lesson"}
+    )
+    assert r.status_code == 201 and set(r.json()) == {"id"}
+    setup = client.get(f"/api/lesson/{r.json()['id']}/setup").json()
+    matches(setup, "api.ts", "Setup")
+    matches(setup["profile"], "api.ts", "Profile")
+    [entry] = client.get("/api/lessons").json()["items"]
+    matches(entry, "api.ts", "Entry")
+
+
+def test_a_transcript_correction_returns_a_lesson(client, ready):
+    r = client.patch(
+        f"/api/lesson/{ready[1]}/transcript",
+        json={"rev": 1, "items": [{"index": 0, "text": "Corrected words."}]},
+    )
+    matches(r.json(), "api.ts", "Lesson")
+    matches(r.json()["report"], "api.ts", "Report")
+    matches(r.json()["report"]["segments"][0], "api.ts", "Segment")
+
+
+def test_imported_notes_keep_their_shape(client, ready):
+    r = client.post(
+        "/api/notes", files={"file": ("a.txt", b"Cohesion = water sticking")}
+    )
+    matches(r.json(), "api.ts", "Imported")

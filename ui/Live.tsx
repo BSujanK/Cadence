@@ -87,7 +87,7 @@ export function Live({
   view,
   lost,
 }: {
-  doc?: Lesson;
+  doc?: Pick<Lesson, "id" | "rev">;
   room: Room;
   setRoom: (r: Room) => void;
   add: () => void;

@@ -4,6 +4,7 @@ import logging
 import re
 import secrets
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -24,6 +25,7 @@ from fastapi import (
     Form,
     Header,
     HTTPException,
+    Path,
     Query,
     Request,
     UploadFile,
@@ -42,9 +44,10 @@ from pydantic import (
 )
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import data, explain, live, queue, storage
+from . import data, explain, live, notes, queue, storage
 from .coach import LEXICON, enrich, plan
 from .data import db, now
+from .failures import Failure, message, retryable
 from .text import ROOT, sentiment
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -55,6 +58,8 @@ failures = {}
 guard = threading.Lock()
 CAP = 2 * 1024**3
 PART = 8 * 1024**2
+PROBE_SECONDS = 120
+NOTES_SECONDS = 30
 NO_SPACE = "Free up space for the video plus another 4 GB on this computer."
 FAILS_PER_NAME = 10
 FAILS_TOTAL = 100
@@ -192,15 +197,19 @@ async def boundaries(request, call_next):
     start = time.monotonic()
     rid = secrets.token_hex(6)
     if request.method not in ("GET", "HEAD"):
+        path = request.url.path
+        recording = path == "/api/upload" or (
+            path.startswith("/api/lesson/") and path.endswith("/recording")
+        )
+        limit = 1500000
+        if recording:
+            limit = CAP + 100000
+        elif path == "/api/notes":
+            limit = notes.MAX_BYTES + 100000
         length = request.headers.get(
             "content-length", "0" if "transfer-encoding" not in request.headers else ""
         )
-        if (
-            len(length) > 12
-            or not length.isdigit()
-            or int(length)
-            > (CAP + 100000 if request.url.path == "/api/upload" else 1500000)
-        ):
+        if len(length) > 12 or not length.isdigit() or int(length) > limit:
             return JSONResponse(
                 {"detail": "We couldn’t check the file size or the file is too large."},
                 413,
@@ -210,7 +219,7 @@ async def boundaries(request, call_next):
             or request.headers.get("sec-fetch-site") == "cross-site"
         ):
             return JSONResponse({"detail": "Open Cadence directly."}, 403)
-        if request.url.path == "/api/upload" and not enough_space(int(length)):
+        if recording and not enough_space(int(length)):
             return JSONResponse({"detail": NO_SPACE}, 507)
     res = await call_next(request)
     res.headers.update(
@@ -278,7 +287,7 @@ class NewPassword(BaseModel):
 class Profile(Base):
     title: str = Field(min_length=1, max_length=120)
     course: str = Field(min_length=1, max_length=80)
-    subject: str = Field(max_length=60)
+    subject: str = Field(min_length=1, max_length=60)
     region: Literal["full", "center", "left", "right", "off"] = "full"
     glossary: str = Field(default="", max_length=8000)
     familiar: str = Field(default="", max_length=3000)
@@ -291,8 +300,6 @@ class Profile(Base):
 
     @model_validator(mode="after")
     def check(self):
-        if self.subject not in LEXICON:
-            raise ValueError()
         if len(self.glossary.splitlines()) > 80 or any(
             len(x.partition("=")[0]) > 90 for x in self.glossary.splitlines()
         ):
@@ -328,6 +335,16 @@ class Settings(Base):
     profile: Profile
 
 
+class Correction(Base):
+    index: int = Field(ge=0)
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class Corrections(Base):
+    rev: int
+    items: list[Correction] = Field(min_length=1, max_length=20)
+
+
 class Vote(Base):
     item: str = Field(max_length=150)
     value: Literal[-1, 0, 1]
@@ -343,6 +360,7 @@ class Part(Base):
     etag: str = Field(min_length=1, max_length=80)
 
 
+Flag = Annotated[str, Path(pattern="^[0-9a-f]{64}$")]
 PARTS = TypeAdapter(Annotated[list[Part], Field(min_length=1, max_length=10000)])
 
 
@@ -538,6 +556,7 @@ def admin(person=_AUTH):
 
 _ADMIN = Depends(admin)
 _RECORDING = File()
+_NOTES = File()
 
 
 def check_password(person, password, wrong):
@@ -724,6 +743,33 @@ def upload_space(size: Annotated[int, Query(ge=0, le=CAP)], owner=_AUTH):
     return {"ok": ok, "detail": None if ok else NO_SPACE}
 
 
+def measure(path):
+    """The video's length, read in its own process as analysis is, so a hostile file cannot take the service down."""
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "service.signals", "--probe", str(path)],
+            capture_output=True,
+            cwd=ROOT,
+            timeout=PROBE_SECONDS,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired:
+        fail(
+            503,
+            "Checking this video took too long. Try again when the computer is less busy.",
+        )
+    try:
+        found = json.loads(done.stdout)
+    except ValueError:
+        logger.warning("probe_error code=%s", done.returncode)
+        found = Failure("unreadable").record()
+    if "reason" in found:
+        status = 415 if found["reason"] == "unreadable" else 422
+        fail(status, message(Failure(**found)))
+    return round(found["duration"], 2)
+
+
 @app.post("/api/upload", status_code=202)
 def upload(
     profile: str = Form(),
@@ -732,32 +778,18 @@ def upload(
     key: str = Header(alias="Idempotency-Key", pattern="^[a-z0-9-]{12,64}$"),
     owner=_AUTH,
 ):
-    try:
-        p = Profile.model_validate_json(profile)
-    except ValidationError:
-        fail(422, "Check your course name, glossary and quiz choices.")
+    p = parse_profile(profile)
     tenant = owner["tenant"]
     with db(tenant=tenant) as c:
         r = earlier(c, owner, key)
         if r:
             return r
         check_queue(c, owner)
-    size = recording.size or 0
-    if size < 12:
-        fail(400, "This file is empty.")
-    if size > CAP:
-        fail(413, "Use a file up to 2 GB.")
-    if shutil.disk_usage(data.HOME).free < size + 4 * 1024**3:
-        fail(507, NO_SPACE)
-    sample = recording.file.read(12)
-    recording.file.seek(0)
-    if not video_header(sample):
-        fail(415, "Use MP4, MOV or WebM.")
     uid = uuid.uuid4()
     raw = f"{tenant}/{uid}/upload"
     keep = False
     try:
-        data.store.put(raw, recording.file)
+        size, duration = receive(recording, raw)
         with db(True, tenant) as c:
             serialize(c, owner)
             r = earlier(c, owner, key)
@@ -772,7 +804,7 @@ def upload(
                     owner["id"],
                     key,
                     Jsonb(p.model_dump()),
-                    Jsonb({"upload": raw, "bytes": size}),
+                    Jsonb({"upload": raw, "bytes": size, "duration": duration}),
                     CONSENT,
                 ),
             )
@@ -783,6 +815,157 @@ def upload(
     finally:
         if not keep:
             data.store.delete(raw)
+
+
+def parse_profile(profile):
+    try:
+        return Profile.model_validate_json(profile)
+    except ValidationError:
+        fail(422, "Check your course name, glossary and quiz choices.")
+
+
+def receive(recording, raw):
+    """Check an uploaded recording and store it under raw; returns its size and length."""
+    size = recording.size or 0
+    if size < 12:
+        fail(400, "This file is empty.")
+    if size > CAP:
+        fail(413, "Use a file up to 2 GB.")
+    if shutil.disk_usage(data.HOME).free < size + 4 * 1024**3:
+        fail(507, NO_SPACE)
+    sample = recording.file.read(12)
+    recording.file.seek(0)
+    if not video_header(sample):
+        fail(415, "Use MP4, MOV or WebM.")
+    with data.scratch_folder() as folder:
+        with open(folder / "input", "wb") as out:
+            shutil.copyfileobj(recording.file, out, 1024 * 1024)
+        duration = measure(folder / "input")
+        with open(folder / "input", "rb") as f:
+            data.store.put(raw, f)
+    return size, duration
+
+
+@app.post("/api/notes")
+def import_notes(file: UploadFile = _NOTES, owner=_AUTH):
+    name = (file.filename or "").lower()
+    suffix = next((s for s in notes.SUFFIXES if name.endswith(s)), None)
+    if not suffix:
+        fail(415, "Use a .txt, .md, .docx or .pdf file.")
+    if (file.size or 0) > notes.MAX_BYTES:
+        fail(413, "Use a notes file up to 5 MB.")
+    with data.scratch_folder() as folder:
+        path = folder / ("notes" + suffix)
+        path.write_bytes(file.file.read())
+        try:
+            done = subprocess.run(
+                [sys.executable, "-m", "service.notes", str(path)],
+                capture_output=True,
+                cwd=ROOT,
+                timeout=NOTES_SECONDS,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except subprocess.TimeoutExpired:
+            fail(422, "Reading this file took too long. Paste the text instead.")
+    try:
+        found = json.loads(done.stdout)
+    except ValueError:
+        logger.warning("notes_error code=%s", done.returncode)
+        fail(415, notes.UNREADABLE)
+    if "error" in found:
+        fail(422, found["error"])
+    return found
+
+
+@app.post("/api/checkins", status_code=201)
+def plan_checkin(
+    p: Profile,
+    key: str = Header(alias="Idempotency-Key", pattern="^[a-z0-9-]{12,64}$"),
+    owner=_AUTH,
+):
+    with db(True, owner["tenant"]) as c:
+        serialize(c, owner)
+        r = earlier(c, owner, key)
+        if r:
+            return r
+        uid = uuid.uuid4()
+        c.execute(
+            "insert into lessons(id,tenant_id,owner_id,request,state,stage,profile) values(%s,%s,%s,%s,'planned','No recording yet',%s)",
+            (uid, owner["tenant"], owner["id"], key, Jsonb(p.model_dump())),
+        )
+    return {"id": str(uid)}
+
+
+@app.get("/api/lesson/{uid}/setup")
+def setup(uid: str, owner=_AUTH):
+    """What a lesson without a report can show: its profile and the replies so far."""
+    with db(True, owner["tenant"]) as c:
+        r = lesson(c, uid, owner)
+        replies = lesson_replies(c, uid)
+        record(c, owner, "lesson_viewed", uid)
+    return {"id": uid, "rev": r["rev"], "profile": r["profile"], "replies": replies}
+
+
+def takes_recording(c, r, p):
+    """Fail unless the lesson is waiting for a recording and p keeps any answered question."""
+    if r["state"] != "planned" and not (
+        r["state"] == "failed" and not retryable(r["failure"])
+    ):
+        fail(409, "This lesson already has a recording.")
+    keep_question(lesson_replies(c, r["id"]), r["profile"], p)
+
+
+@app.post("/api/lesson/{uid}/recording", status_code=202)
+def attach(
+    uid: str,
+    profile: str = Form(),
+    consent: Literal["yes"] = Form(),
+    recording: UploadFile = _RECORDING,
+    key: str = Header(alias="Idempotency-Key", pattern="^[a-z0-9-]{12,64}$"),
+    owner=_AUTH,
+):
+    p = parse_profile(profile).model_dump()
+    tenant = owner["tenant"]
+    with db(tenant=tenant) as c:
+        r = lesson(c, uid, owner)
+        if earlier(c, owner, key) == {"id": uid}:
+            return {"id": uid}
+        takes_recording(c, r, p)
+        check_queue(c, owner)
+    # A name of its own, so a second attempt cannot overwrite or delete the first one's file.
+    raw = f"{tenant}/{uid}/upload-{secrets.token_hex(8)}"
+    keep = False
+    try:
+        size, duration = receive(recording, raw)
+        with db(True, tenant) as c:
+            serialize(c, owner)
+            r = lesson(c, uid, owner)
+            if earlier(c, owner, key) == {"id": uid}:
+                return {"id": uid}
+            takes_recording(c, r, p)
+            check_queue(c, owner)
+            c.execute(
+                # Retention counts from the recording, as it does for a lesson uploaded directly.
+                "update lessons set state='queued',stage='Queued',progress=0,attempt=0,failure=null,created=now(),request=%s,profile=%s,media=%s,consent=%s,consented=now(),rev=rev+1 where id=%s",
+                (
+                    key,
+                    Jsonb(p),
+                    Jsonb({"upload": raw, "bytes": size, "duration": duration}),
+                    CONSENT,
+                    uid,
+                ),
+            )
+            queue.enqueue(c, tenant, uid)
+            record(c, owner, "upload", uid)
+        keep = True
+    finally:
+        if not keep:
+            data.store.delete(raw)
+    if "upload" in r["media"]:
+        data.store.delete(r["media"]["upload"])
+    live.close(uid=uid)
+    return {"id": uid}
 
 
 def video_header(sample):
@@ -882,6 +1065,15 @@ def complete_upload(
         if size > CAP:
             fail(413, "Use a file up to 2 GB.")
         fail(415, "Use MP4, MOV or WebM.")
+    with data.scratch_folder() as folder:
+        data.store.get(raw, folder / "input")
+        try:
+            duration = measure(folder / "input")
+        except HTTPException as e:
+            # A timed out check says nothing about the file, so completing again may work.
+            if e.status_code != 503:
+                discard(tenant, upload)
+            raise
     with db(True, tenant) as c:
         serialize(c, owner)
         r = earlier(c, owner, key)
@@ -893,7 +1085,7 @@ def complete_upload(
             (
                 key,
                 Jsonb(p.model_dump()),
-                Jsonb({"bytes": size}),
+                Jsonb({"bytes": size, "duration": duration}),
                 CONSENT,
                 upload,
                 owner["id"],
@@ -927,7 +1119,7 @@ def listing(owner=_AUTH, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0):
     with db(tenant=owner["tenant"]) as c:
         rows = c.execute(
             """select id::text id,extract(epoch from created)::bigint created,state,progress,stage,profile,
-            report->'duration' duration,report->'voice'->'span' span,report->'rate' rate,report->'visibility' visibility,
+            failure,coalesce(report->'duration',media->'duration') duration,report->'voice'->'span' span,report->'rate' rate,report->'visibility' visibility,
             (select count(*) from replies r where r.lesson_id=l.id) replies,
             (select count(*) from replies r where r.lesson_id=l.id and (r.body->>'clarity')::int>=4) clear,
             (select count(*) from replies r where r.lesson_id=l.id and r.body->>'answer' is not null) attempts,
@@ -935,6 +1127,8 @@ def listing(owner=_AUTH, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0):
             from lessons l where owner_id=%s and state not in ('deleting','uploading') order by l.created desc,l.id desc limit 51 offset %s""",
             (owner["id"], offset),
         ).fetchall()
+    for row in rows:
+        row["retryable"] = retryable(row.pop("failure"))
     return {"items": rows[:50], "more": len(rows) > 50}
 
 
@@ -992,17 +1186,31 @@ def get_lesson(uid: str, request: Request):
     return doc
 
 
+def lesson_replies(c, uid):
+    return [
+        v["body"]
+        for v in c.execute(
+            "select body from replies where lesson_id=%s order by seq desc", (uid,)
+        )
+    ]
+
+
+def keep_question(replies, old, p):
+    if replies and any(
+        p[k] != old.get(k, "") for k in ["question", "choices", "correct", "checkTerm"]
+    ):
+        fail(
+            409,
+            "This question already has replies. You can change it only after clearing those replies.",
+        )
+
+
 def detail(uid, owner):
     with db(tenant=owner["tenant"]) as c:
         r = lesson(c, uid, owner)
         if r["state"] != "ready":
             fail(409, "Analysis has not finished.")
-        replies = [
-            v["body"]
-            for v in c.execute(
-                "select body from replies where lesson_id=%s order by seq desc", (uid,)
-            )
-        ]
+        replies = lesson_replies(c, uid)
         votes = {
             v["item"]: v["value"]
             for v in c.execute(
@@ -1017,6 +1225,35 @@ def detail(uid, owner):
             )
         }
     return build(uid, r["rev"], r["profile"], r["report"], replies, votes, prefs)
+
+
+def flag_key(item):
+    """Names a conflict by what was said and the statement it was checked against."""
+    return hashlib.sha256(
+        (item["text"] + "\n" + item["reference"]).encode()
+    ).hexdigest()
+
+
+@app.put("/api/lesson/{uid}/dismissed/{flag}")
+def dismiss(uid: str, flag: Flag, owner=_AUTH):
+    with db(True, owner["tenant"]) as c:
+        lesson(c, uid, owner)
+        c.execute(
+            "update lessons set dismissed=array_append(array_remove(dismissed,%s),%s) where id=%s",
+            (flag, flag, uid),
+        )
+    return {"dismissed": True}
+
+
+@app.delete("/api/lesson/{uid}/dismissed/{flag}")
+def restore(uid: str, flag: Flag, owner=_AUTH):
+    with db(True, owner["tenant"]) as c:
+        lesson(c, uid, owner)
+        c.execute(
+            "update lessons set dismissed=array_remove(dismissed,%s) where id=%s",
+            (flag, uid),
+        )
+    return {"dismissed": False}
 
 
 @app.get("/api/lesson/{uid}/simplify")
@@ -1067,12 +1304,17 @@ def simplify(uid: str, request: Request, rev: int, start: int = 0):
             items.append(cached[index])
         cursor = index + 1
     with db(True, owner["tenant"]) as c:
-        if lesson(c, uid, owner)["rev"] != rev:
+        row = lesson(c, uid, owner)
+        if row["rev"] != rev:
             fail(409, "The lesson has changed. Open it again.")
         c.cursor().executemany(
             "insert into explanations(lesson_id,tenant_id,position,body) values(%s,%s,%s,%s) on conflict do nothing",
             generated,
         )
+    for n, item in enumerate(items):
+        if item.get("conflict"):
+            key = flag_key(item)
+            items[n] = {**item, "flag": key, "dismissed": key in row["dismissed"]}
     return {**response, "items": items, "next": cursor}
 
 
@@ -1108,11 +1350,14 @@ def remove(uid: str, owner=_AUTH):
 def retry(uid: str, owner=_AUTH):
     with db(True, owner["tenant"]) as c:
         serialize(c, owner)
-        if lesson(c, uid, owner)["state"] != "failed":
+        r = lesson(c, uid, owner)
+        if r["state"] != "failed":
             fail(409, "Only failed lessons can be retried.")
+        if not retryable(r["failure"]):
+            fail(409, "Trying again will not help with this recording. Upload another.")
         check_queue(c, owner)
         c.execute(
-            "update lessons set state='queued',stage='Queued',progress=0,attempt=0 where id=%s",
+            "update lessons set state='queued',stage='Queued',progress=0,attempt=0,failure=null where id=%s",
             (uid,),
         )
         queue.enqueue(c, owner["tenant"], uid)
@@ -1129,13 +1374,7 @@ def edit(uid: str, b: Settings, owner=_AUTH):
             409,
             "To change where we look for hands, upload the video again and choose a different area.",
         )
-    if original["replies"] and any(
-        p[k] != old.get(k, "") for k in ["question", "choices", "correct", "checkTerm"]
-    ):
-        fail(
-            409,
-            "This question already has replies. You can change it only after clearing those replies.",
-        )
+    keep_question(original["replies"], old, p)
     d = original["report"]
     enriched = enrich(d, p)
     with live.lock, db(True, owner["tenant"]) as c:
@@ -1148,6 +1387,33 @@ def edit(uid: str, b: Settings, owner=_AUTH):
             (Jsonb(p), Jsonb(enriched), uid),
         )
         c.execute("delete from votes where lesson_id=%s", (uid,))
+        c.execute("delete from explanations where lesson_id=%s", (uid,))
+    return detail(uid, owner)
+
+
+@app.patch("/api/lesson/{uid}/transcript")
+def correct_transcript(uid: str, b: Corrections, owner=_AUTH):
+    original = detail(uid, owner)
+    report = original["report"]
+    for item in b.items:
+        if item.index >= len(report["segments"]):
+            fail(422, "That line is not in this transcript.")
+        text = " ".join(item.text.split())
+        if not text:
+            fail(422, "A line can’t be left empty.")
+        line = report["segments"][item.index]
+        if text != line["text"].strip():
+            # The teacher has read it, so it is no longer in doubt.
+            line.update(text=text, edited=True, verify=False)
+    enriched = enrich(report, original["profile"])
+    with db(True, owner["tenant"]) as c:
+        if lesson(c, uid, owner)["rev"] != b.rev:
+            fail(409, "Another edit was saved. Refresh and retry.")
+        c.execute(
+            "update lessons set rev=rev+1,report=%s where id=%s",
+            (Jsonb(enriched), uid),
+        )
+        # Passages are built from the text, so saved suggestions no longer line up.
         c.execute("delete from explanations where lesson_id=%s", (uid,))
     return detail(uid, owner)
 

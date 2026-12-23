@@ -52,6 +52,23 @@ def test_other_tenant_gets_404_from_every_lesson_endpoint(
             },
         ),
         ("DELETE", f"/api/uploads/{upload}", {}),
+        ("GET", base + "/setup", {}),
+        ("PUT", base + "/dismissed/" + "0" * 64, {}),
+        ("DELETE", base + "/dismissed/" + "0" * 64, {}),
+        (
+            "PATCH",
+            base + "/transcript",
+            {"json": {"rev": 1, "items": [{"index": 0, "text": "Not yours."}]}},
+        ),
+        (
+            "POST",
+            base + "/recording",
+            {
+                "data": {"profile": form["profile"], "consent": "yes"},
+                "files": {"recording": ("clip.mp4", b"not read")},
+                "headers": {"Idempotency-Key": "other-tenant-recording"},
+            },
+        ),
     ]
     for method, url, extra in calls:
         r = client.request(method, url, **extra)
