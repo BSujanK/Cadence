@@ -5,7 +5,7 @@
   border: var(--line);
   border-radius: 14px;
   font:
-    700 clamp(18px, 4.6vw, 24px) / 1.2 ui-monospace,
+    700 clamp(15px, 4.2vw, 24px) / 1.2 ui-monospace,
     "Cascadia Mono",
     Consolas,
     monospace;
