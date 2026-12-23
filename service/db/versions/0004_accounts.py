@@ -131,7 +131,9 @@ def upgrade():
     op.execute("""alter table lessons add column consent text,
       add column consented timestamptz,
       add constraint lessons_consent check ((consent is null) = (consented is null))""")
-    # Append-only for the service: a compromised API can add rows but not rewrite history.
+    # The app role can add rows but cannot update, delete or truncate them, or write
+    # another tenant's. It still sets the actor itself, and deleting a workspace removes
+    # its rows by design, since that deletes all of the workspace's data.
     op.execute(f"revoke update, delete on audit from {role}")
     op.execute("""alter table users
       add column recovery text,
