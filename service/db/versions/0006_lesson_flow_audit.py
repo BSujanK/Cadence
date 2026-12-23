@@ -1,4 +1,4 @@
-"""Admin password resets, and audit actions for the lesson-flow events.
+"""Audit actions for the lesson-flow events, and an index for lesson views.
 
 Revision ID: 0006
 Revises: 0005
@@ -16,7 +16,6 @@ branch_labels = None
 depends_on = None
 
 ADDED = [
-    "member_reset",
     "checkin_planned",
     "transcript_edited",
     "flag_dismissed",

@@ -165,7 +165,7 @@ type Member = {
 export function Members({ me, run }: { me: string; run: Run }) {
   const [items, setItems] = useState<Member[]>([]),
     [more, setMore] = useState(false),
-    [pick, choose] = useState<{ id: string; kind: "remove" | "reset" }>();
+    [doomed, ask] = useState("");
   async function load(offset = 0) {
     const batch = await api<{ items: Member[]; more: boolean }>(
       "members?offset=" + offset,
@@ -183,6 +183,11 @@ export function Members({ me, run }: { me: string; run: Run }) {
         lessons. As admin you can’t open their lessons, recordings or reports,
         and they can’t open yours.
       </p>
+      <p>
+        So you can’t reset a teacher’s password. If a teacher loses both their
+        password and their recovery code, remove them and add them again. That
+        deletes their lessons.
+      </p>
       <ul className="members">
         {items.map((m) => (
           <li key={m.id}>
@@ -196,71 +201,31 @@ export function Members({ me, run }: { me: string; run: Run }) {
                     : "Teacher"}
               </small>
             </span>
-            {m.name !== me && pick?.id !== m.id && (
-              <div className="wrap">
-                {m.role === "teacher" && (
-                  <button
-                    className="lineBtn"
-                    onClick={() => choose({ id: m.id, kind: "reset" })}
-                  >
-                    <KeyRound />
-                    Reset password
-                  </button>
-                )}
-                <button
-                  className="lineBtn"
-                  onClick={() => choose({ id: m.id, kind: "remove" })}
-                >
-                  <UserMinus />
-                  Remove
-                </button>
-              </div>
+            {m.name !== me && doomed !== m.id && (
+              <button className="lineBtn" onClick={() => ask(m.id)}>
+                <UserMinus />
+                Remove
+              </button>
             )}
-            {pick?.id === m.id && (
+            {doomed === m.id && (
               <form
                 className="memberAction"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const f = new FormData(e.currentTarget);
-                  const password = String(f.get("password"));
+                  const password = String(
+                    new FormData(e.currentTarget).get("password"),
+                  );
                   run(async () => {
-                    if (pick.kind === "remove")
-                      await api("members/" + m.id, "DELETE", { password });
-                    else
-                      await api("members/" + m.id + "/password", "POST", {
-                        password,
-                        temporary: String(f.get("temporary")),
-                      });
-                    choose(undefined);
+                    await api("members/" + m.id, "DELETE", { password });
+                    ask("");
                     await load();
                   });
                 }}
               >
-                {pick.kind === "remove" ? (
-                  <p>
-                    We delete {m.name}’s account and every lesson they added,
-                    and sign them out now. You can’t undo this.
-                  </p>
-                ) : (
-                  <>
-                    <p>
-                      We sign {m.name} out everywhere. They choose their own
-                      password the next time they sign in. Their lessons stay.
-                    </p>
-                    <label>
-                      New temporary password
-                      <input
-                        name="temporary"
-                        autoComplete="off"
-                        spellCheck={false}
-                        placeholder="12 characters or more"
-                        minLength={12}
-                        maxLength={128}
-                        required
-                      />
-                    </label>
-                  </>
-                )}
+                <p>
+                  We delete {m.name}’s account and every lesson they added, and
+                  sign them out now. You can’t undo this.
+                </p>
                 <label>
                   Your password
                   <input
@@ -272,21 +237,14 @@ export function Members({ me, run }: { me: string; run: Run }) {
                   />
                 </label>
                 <div className="wrap">
-                  {pick.kind === "remove" ? (
-                    <button className="danger lineBtn">
-                      <Trash2 />
-                      Delete {m.name} and their lessons
-                    </button>
-                  ) : (
-                    <button className="primary">
-                      <KeyRound />
-                      Set temporary password
-                    </button>
-                  )}
+                  <button className="danger lineBtn">
+                    <Trash2 />
+                    Delete {m.name} and their lessons
+                  </button>
                   <button
                     type="button"
                     className="text"
-                    onClick={() => choose(undefined)}
+                    onClick={() => ask("")}
                   >
                     Cancel
                   </button>
@@ -503,7 +461,6 @@ const describedByName = {
   member_created: true,
   member_removed: true,
   account_deleted: true,
-  member_reset: true,
 };
 const exports: Record<string, string> = {
   report: "teaching report",
@@ -546,8 +503,6 @@ function describe(e: AuditEntry) {
       return "Started a class check-in";
     case "checkin_stopped":
       return "Ended a class check-in";
-    case "member_reset":
-      return "Gave " + d.name + " a temporary password";
     case "checkin_planned":
       return "Planned a check-in before recording";
     case "transcript_edited":
