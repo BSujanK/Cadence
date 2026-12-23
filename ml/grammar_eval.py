@@ -11,6 +11,11 @@ Usage, from the checkout root:
   python -m ml.grammar_eval <teacher_labels.json> <out.json> --fresh <seen_labels.json> <start:end>
 --fresh scores both halves of the sentences absent from seen_labels.json (those from start to end), for a
 look at data neither the threshold choice nor an earlier report used.
+  python -m ml.grammar_eval --set <ml/kaggle/grammar/validation150.json> <out.json> [--tune]
+--set scores a hand-labelled AMI set: "ok" sentences with their corrupted copies, and sentences that already
+contain an error (the labelled fix is the sentence to restore), reported separately and together.
+  ... --model <dir>   scores the tagger in <dir> (tagger_quantized.onnx, tokenizer.json, config.json) in place of
+weights/tagger, through the same language.grammatical code; --edit <threshold> replaces language.EDIT.
 """
 
 import hashlib
@@ -21,6 +26,22 @@ import time
 from pathlib import Path
 
 from service import explain, language
+
+if "--model" in sys.argv:
+    import numpy as np
+    import onnxruntime as ort
+    from tokenizers import Tokenizer
+
+    _dir = Path(sys.argv[sys.argv.index("--model") + 1])
+    _tok = Tokenizer.from_file(str(_dir / "tokenizer.json"))
+    _tok.no_truncation()
+    _names = json.loads((_dir / "config.json").read_text())["id2label"]
+    _labels = [_names[str(i)] for i in range(len(_names))]
+    _loaded = (_tok, ort.InferenceSession(str(_dir / "tagger_quantized.onnx"), providers=["CPUExecutionProvider"]),
+               _labels, np.array([i > 0 and n not in language.OFF for i, n in enumerate(_labels)]))
+    language.tagger = lambda: _loaded
+if "--edit" in sys.argv:
+    language.EDIT = float(sys.argv[sys.argv.index("--edit") + 1])
 
 SYMBOLS = re.compile(r"[={}<>]|https?://")
 
@@ -92,7 +113,35 @@ def score(items, rows=None):
     }
 
 
-if __name__ == "__main__":
+def set_items(path):
+    out = []
+    for x in json.loads(Path(path).read_text(encoding="utf8"))["items"]:
+        out.append(("real_error", x["fix"], x["text"]) if x["label"] == "error" else ("ok", x["text"], x["corrupted"]))
+    return out
+
+
+def score_set(items, rows=None):
+    return {"ok_sentences": score([x for x in items if x[0] == "ok"], rows),
+            "real_errors": score([x for x in items if x[0] == "real_error"], rows),
+            "all": score(items)}
+
+
+if __name__ == "__main__" and sys.argv[1] == "--set":
+    items = set_items(sys.argv[2])
+    report = {"set": sys.argv[2]}
+    if "--tune" in sys.argv:
+        report["tune"] = {}
+        for thr in (0.5, 0.6, 0.7, 0.8, 0.9):
+            language.EDIT = thr
+            report["tune"][thr] = score_set(items)
+            print(thr, report["tune"][thr]["all"], flush=True)
+    else:
+        report["rows"] = []
+        report["result"] = score_set(items, report["rows"])
+        report["edit_threshold"] = getattr(language, "EDIT", None)
+        print(json.dumps({k: v for k, v in report["result"].items()}), flush=True)
+    Path(sys.argv[3]).write_text(json.dumps(report, indent=1))
+elif __name__ == "__main__":
     rows = json.loads(Path(sys.argv[1]).read_text(encoding="utf8"))
     items = pairs(rows)
     report = {"half_b": None}

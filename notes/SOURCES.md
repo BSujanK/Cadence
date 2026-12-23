@@ -30,3 +30,17 @@ Verdict: the MMPose code is Apache 2.0, but the RTMW-l weights cannot ship, beca
 | Seamless Interaction | [facebookresearch/seamless_interaction](https://github.com/facebookresearch/seamless_interaction) | Not allowed; evaluation only | "The Seamless Interaction Dataset is licensed under CC-BY-NC 4.0 (Creative Commons Attribution-NonCommercial 4.0 International)." |
 
 Not read: the terms of AI Challenger, CrowdPose, MPII, sub-JHMDB, Halpe, PoseTrack18, UBody, WFLW and COFW (the RTMW verdict does not depend on them), the CMU Panoptic hand set (its site reset the connection), and YouTube's terms of service.
+
+## Candidate replacements for the comment classifier and the grammar tagger
+
+These sources feed the commercially usable models built under ml/kaggle/tone and ml/kaggle/grammar. They are not wired into the studio yet. Each licence line below is quoted from the source on 2026-12-23.
+
+- [MoritzLaurer/deberta-v3-base-zeroshot-v2.0-c](https://huggingface.co/MoritzLaurer/deberta-v3-base-zeroshot-v2.0-c), a zero-shot tone candidate. Card: "license: mit" and "models with "`-c`" in the title are guaranteed to be trained on only commercially-friendly data." The card lists that data as Mixtral-8x7B-Instruct synthetic texts plus MNLI and FEVER-NLI. That is the author's statement; we did not audit the training data.
+- [microsoft/deberta-v3-base](https://huggingface.co/microsoft/deberta-v3-base), the base of the fine-tuned tone classifier and of one grammar tagger. Card: "license: mit".
+- [google/electra-base-discriminator](https://huggingface.co/google/electra-base-discriminator), the base of the other grammar tagger, which keeps the shipped tagger's architecture and tokenizer. Card: "license: apache-2.0".
+- [google/gemma-4-12B-it](https://huggingface.co/google/gemma-4-12B-it) wrote the synthetic lesson comments in ml/kaggle/data/tone_synth.json (ml/kaggle/tone/gen.py). Card: "license: apache-2.0".
+- [DynaSent](https://github.com/cgpotts/dynasent) round 2 (dynasent-v1.1.zip) supplies tone training sentences, downloaded inside the Kaggle kernel. README: "DynaSent has a [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/)."
+- [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/license.shtml) manual transcripts (ami_public_manual_1.6.2.zip) supply the grammar training sentences and the hand-labelled grammar test and validation sets. Licence page: "The AMI corpus and its annotations are released under the Creative Commons Attribution 4.0 license agreement (also called CC BY 4.0)." Attribution: the AMI Consortium.
+- [LibriSpeech](https://www.openslr.org/12) ("License: CC BY 4.0") was considered and not used. Its transcripts are upper case without punctuation, unlike the recogniser's output that the tagger reads.
+
+The tone test and validation comments (ml/kaggle/tone/*.json) were written for this project and contain no student data.
