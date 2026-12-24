@@ -1,0 +1,11 @@
+AMI Meeting Corpus, manual transcripts (ami_public_manual_1.6.2.zip)
+The AMI Consortium.
+https://groups.inf.ed.ac.uk/ami/corpus/
+
+"The AMI corpus and its annotations are released under the Creative Commons Attribution 4.0 license agreement (also called CC BY 4.0)."
+(quoted from https://groups.inf.ed.ac.uk/ami/corpus/license.shtml)
+
+Licence: https://creativecommons.org/licenses/by/4.0/legalcode
+
+Changes: sentences were selected from the transcripts, hesitation fillers removed and
+grammar errors added, to train and check Cadence's grammar tagger (weights/tagger).

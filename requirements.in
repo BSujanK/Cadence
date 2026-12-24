@@ -4,7 +4,6 @@ python-multipart
 argon2-cffi
 numpy
 scipy
-scikit-learn
 faster-whisper
 onnxruntime
 mediapipe

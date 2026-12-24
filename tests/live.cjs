@@ -1,4 +1,5 @@
-// Run with a dedicated CADENCE_HOME on 8937 and a local private network.
+// Run with a dedicated CADENCE_HOME on 8937 and a local private network, with the
+// server's CADENCE_DATABASE_URL and storage settings in the environment.
 const { chromium } = require("playwright"),
   assert = require("node:assert/strict"),
   { execFileSync } = require("node:child_process");
@@ -37,16 +38,21 @@ const python = ".venv/Scripts/python.exe",
       python,
       [
         "-c",
-        `import os,sys,json,shutil,secrets
+        `import os,sys,uuid
 os.environ['CADENCE_HOME']=os.path.abspath('work/qa')
-from service import data,main
-uid=secrets.token_hex(16)
-with data.db(True) as c:
- owner=c.execute('select id from teachers where name=?',(sys.argv[1],)).fetchone()[0]
- (data.HOME/uid).mkdir()
- shutil.copyfile("assets/example.mp4",data.HOME/uid/"play.mp4")
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from service import data,main,storage
+uid=str(uuid.uuid4())
+with psycopg.connect(data.URL,row_factory=dict_row) as c:
+ owner=c.execute('select * from cadence_local_user(%s)',(sys.argv[1],)).fetchone()
+ c.execute("select set_config('cadence.tenant',%s,true)",(str(owner['tenant']),))
+ play=f"{owner['tenant']}/{uid}/play.mp4"
+ with open("assets/example.mp4","rb") as f:
+  storage.backend(data.HOME).put(play,f)
  p=dict(course="Grade 9",subject="Physics",title="A drop of water",region="full",glossary="",question="Which force helps a water strider?",choices=["Surface tension","Gravity","Magnetism"],correct=0,familiar="",notes="private teacher notes",samples="",checkTerm="surface tension")
- c.execute("insert into lessons(id,owner,request,created,state,stage,profile,report) values(?,?,?,?,'ready','Ready',?,?)",(uid,owner,uid,data.now(),json.dumps(p),json.dumps(main.demo()["report"])))
+ c.execute("insert into lessons(id,tenant_id,owner_id,request,state,stage,profile,report,media) values(%s,%s,%s,%s,'ready','Ready',%s,%s,%s)",(uid,owner["tenant"],owner["id"],uid,Jsonb(p),Jsonb(main.demo()["report"]),Jsonb({"play":play})))
 print(uid)`,
         name,
       ],

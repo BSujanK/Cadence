@@ -457,9 +457,9 @@ export function Simplify({
             )}
             {data.uncertain > 0 && (
               <p className="easeHint">
-                We skipped grammar and accuracy checks for {data.uncertain}{" "}
+                We skipped accuracy checks for {data.uncertain}{" "}
                 {data.uncertain === 1 ? "passage" : "passages"} where the audio
-                was uncertain.
+                was uncertain, and grammar checks for the unclear parts.
               </p>
             )}
             <p className="easeHint">
