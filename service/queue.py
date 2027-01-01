@@ -61,6 +61,14 @@ def release(c, job):
     )
 
 
+def defer(c, job):
+    """Return the job to the queue with its attempt spent, so ATTEMPTS still ends a crashing job."""
+    c.execute(
+        "update jobs set state='queued',worker=null,lease_until=null,updated=now() where id=%s",
+        (job["id"],),
+    )
+
+
 def cancel(c, lesson):
     c.execute(
         "update jobs set state='cancelled',lease_until=null,updated=now()"

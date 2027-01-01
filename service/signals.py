@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -127,8 +128,8 @@ def convert(src, dest):
     tmp.replace(dest)
 
 
-def audio(path):
-    raw = Path(path).with_name("audio.f32")
+def audio(path, raw):
+    """Write the sound track to raw as 16 kHz mono float32 samples and return their count."""
     try:
         subprocess.run(
             [
@@ -153,9 +154,10 @@ def audio(path):
             check=True,
             timeout=600,
         )
-        return np.fromfile(raw, np.float32)
-    finally:
+    except BaseException:
         raw.unlink(missing_ok=True)
+        raise
+    return raw.stat().st_size // 4
 
 
 def pitch(samples):
@@ -347,7 +349,7 @@ def transcribe(samples, length, progress, hints=""):
                     ),
                 }
             )
-        progress("Writing down your lesson", int(17 + 25 * min(1, s.end / length)))
+        progress("Writing down your lesson", 0.8 * min(1, s.end / length))
     del model, parts
     stats = {
         "model": "large-v3-turbo",
@@ -375,7 +377,7 @@ def transcribe(samples, length, progress, hints=""):
             second = load("asr")
             for n, (start, stop, ids) in enumerate(windows):
                 progress(
-                    "Listening again to unclear words", 42 + int(11 * n / len(windows))
+                    "Listening again to unclear words", 0.8 + 0.2 * n / len(windows)
                 )
                 parts, _ = second.transcribe(
                     samples[int(start * 16000) : int(stop * 16000)],
@@ -472,10 +474,7 @@ def hands(path, duration, region, progress):
                     (len(wrists), round(float(speed), 2), poses[0] if poses else "")
                 )
                 if len(frames) % 50 == 0:
-                    progress(
-                        "Tracking hands",
-                        min(95, 55 + int(len(frames) / (FPS * duration) * 40)),
-                    )
+                    progress("Tracking hands", min(1, len(frames) / (FPS * duration)))
         finally:
             if pipe.poll() is None:
                 pipe.kill()
@@ -501,81 +500,145 @@ def hands(path, duration, region, progress):
     }
 
 
-def run(path, region, progress, hints=""):
-    started = time.monotonic()
-    _, length, has_audio, video = probe(path)
-    result = {
-        "duration": round(length, 2),
-        "voice": {"track": []},
-        "gestures": {"visible": [], "events": [], "motion": []},
-        "segments": [],
-        "alerts": [],
-    }
-    if has_audio:
-        progress("Measuring voice", 12)
-        samples = audio(path)
-        try:
-            result["voice"] = pitch(samples)
-        except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
-            result["alerts"].append(
-                "We couldn’t measure changes in your voice. Check whether the audio is clear."
-            )
-        else:
-            if not result["voice"]["track"]:
-                result["alerts"].append(
-                    "There wasn’t enough clear speech to measure your voice, so voice suggestions are unavailable."
-                )
-        try:
-            result["segments"], result["speech"] = transcribe(
-                samples, length, progress, hints
-            )
-            if result["speech"].get("partial"):
-                result["alerts"].append(
-                    "We transcribed the lesson, but couldn’t finish the second listen."
-                )
-            if result["speech"].get("language"):
-                result["alerts"].append(
-                    "This recording may not be in English. Transcripts and suggestions assume English speech."
-                )
-        except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
-            result["alerts"].append(
-                "We couldn’t write down the speech. If this keeps happening, run Setup.cmd again."
-            )
-        del samples
-        if not result["segments"]:
-            result["alerts"].append(
-                "We need a clear English transcript to check your vocabulary."
-            )
-    else:
-        result["alerts"].append(
-            "This video has no sound. We can only check hand movements."
-            if region != "off"
-            else "No speech was detected. This video has no sound and hand tracking is off, so there is nothing to check."
+def read(folder, stage):
+    return json.loads((folder / f"{stage}.json").read_text(encoding="utf8"))
+
+
+def samples(folder):
+    return np.fromfile(folder / "audio.f32", np.float32)
+
+
+def check(folder, job, progress):
+    progress("Checking the video", 0)
+    return {"duration": probe(folder / "input")[1]}
+
+
+def transcode(folder, job, progress):
+    progress("Preparing video", 0)
+    convert(folder / "input", folder / "play.mp4")
+    _, length, has_audio, video = probe(folder / "play.mp4")
+    return {"duration": length, "audio": has_audio, "video": video}
+
+
+def sound(folder, job, progress):
+    if not read(folder, "transcode")["audio"]:
+        return {
+            "samples": 0,
+            "alerts": [
+                "This video has no sound. We can only check hand movements."
+                if job["region"] != "off"
+                else "No speech was detected. This video has no sound and hand tracking is off, so there is nothing to check."
+            ],
+        }
+    progress("Measuring voice", 0)
+    return {"samples": audio(folder / "play.mp4", folder / "audio.f32"), "alerts": []}
+
+
+def voice(folder, job, progress):
+    out = {"voice": {"track": []}, "alerts": []}
+    if not read(folder, "audio")["samples"]:
+        return out
+    progress("Measuring voice", 0)
+    try:
+        out["voice"] = pitch(samples(folder))
+    except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
+        out["alerts"].append(
+            "We couldn’t measure changes in your voice. Check whether the audio is clear."
         )
-    progress("Tracking hands", 55)
-    if region != "off":
-        try:
-            result["gestures"] = hands(path, video, region, progress)
-        except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
-            result["alerts"].append(
-                "We couldn’t check hand movements. If this keeps happening, run Setup.cmd again."
+    else:
+        if not out["voice"]["track"]:
+            out["alerts"].append(
+                "There wasn’t enough clear speech to measure your voice, so voice suggestions are unavailable."
             )
-    if not (has_audio or region == "off" or result["gestures"]["visible"]):
-        raise Failure("no_signals")
-    result["runtime"] = round(time.monotonic() - started, 1)
-    return result
+    return out
 
 
-def analyze(folder, region, hints):
-    def progress(stage, value):
-        print(json.dumps([stage, value]), flush=True)
+def speech(folder, job, progress):
+    out = {"segments": [], "alerts": [], "models": {}}
+    if not read(folder, "audio")["samples"]:
+        return out
+    progress("Writing down your lesson", 0)
+    length = read(folder, "transcode")["duration"]
+    try:
+        out["segments"], out["speech"] = transcribe(
+            samples(folder), length, progress, job["hints"]
+        )
+        out["models"]["asr"] = "turbo/model.bin"
+        if out["speech"]["checked"]:
+            out["models"]["asr_glossary"] = "asr/model.bin"
+        if out["speech"].get("partial"):
+            out["alerts"].append(
+                "We transcribed the lesson, but couldn’t finish the second listen."
+            )
+        if out["speech"].get("language"):
+            out["alerts"].append(
+                "This recording may not be in English. Transcripts and suggestions assume English speech."
+            )
+    except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
+        out["alerts"].append(
+            "We couldn’t write down the speech. If this keeps happening, run Setup.cmd again."
+        )
+    if not out["segments"]:
+        out["alerts"].append(
+            "We need a clear English transcript to check your vocabulary."
+        )
+    return out
 
-    dest = folder / "play.mp4"
-    if not dest.exists():
-        progress("Preparing video", 4)
-        convert(folder / "input", dest)
-    report = run(dest, region, progress, hints)
-    (folder / "result.tmp").write_text(json.dumps(report), encoding="utf8")
+
+def movement(folder, job, progress):
+    out = {
+        "gestures": {"visible": [], "events": [], "motion": []},
+        "alerts": [],
+        "models": {},
+    }
+    if job["region"] == "off":
+        return out
+    progress("Tracking hands", 0)
+    try:
+        out["gestures"] = hands(
+            folder / "play.mp4",
+            read(folder, "transcode")["video"],
+            job["region"],
+            progress,
+        )
+        out["models"]["hands"] = "gesture.task"
+    except Exception:  # noqa: BLE001 - isolate failures across native inference and worker boundaries
+        out["alerts"].append(
+            "We couldn’t check hand movements. If this keeps happening, run Setup.cmd again."
+        )
+    return out
+
+
+STAGES = {
+    "probe": check,
+    "transcode": transcode,
+    "audio": sound,
+    "pitch": voice,
+    "asr": speech,
+    "hands": movement,
+}
+
+
+def run(folder, names):
+    """Run stages in order. Each output lands whole in <stage>.json, which the worker watches for."""
+    job = json.loads((folder / "job.json").read_text(encoding="utf8"))
+    for name in names:
+
+        def progress(label, share, name=name):
+            print(json.dumps([name, label, round(share, 3)]), flush=True)
+
+        started = time.monotonic()
+        out = STAGES[name](folder, job, progress)
+        out["seconds"] = round(time.monotonic() - started, 3)
+        part = folder / f"{name}.json.part"
+        part.write_text(json.dumps(out), encoding="utf8")
+        part.replace(folder / f"{name}.json")
+
+
+def orphaned():
+    # The worker holds this pipe open; end of input means it died, so stop rather than run unseen.
+    sys.stdin.buffer.read()
+    os._exit(1)
 
 
 if __name__ == "__main__":
@@ -585,14 +648,15 @@ if __name__ == "__main__":
         except Failure as e:
             print(json.dumps(e.record()))
         sys.exit()
-    folder = Path(sys.argv[1])
+    threading.Thread(target=orphaned, daemon=True).start()
+    folder, names = Path(sys.argv[1]), sys.argv[2:]
     try:
-        analyze(
-            folder,
-            sys.argv[2],
-            sys.stdin.buffer.read(1800).decode("utf8", "ignore"),
-        )
+        run(folder, names)
     except (Failure, subprocess.TimeoutExpired) as e:
         failure = e if isinstance(e, Failure) else Failure("timeout")
-        (folder / "failure").write_text(json.dumps(failure.record()), encoding="utf8")
+        (folder / f"{names[0]}.failure").write_text(
+            json.dumps(failure.record()), encoding="utf8"
+        )
         sys.exit(1)
+
+
